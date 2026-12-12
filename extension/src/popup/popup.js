@@ -26,6 +26,21 @@
     return chrome.permissions.request({ origins: [origin] });
   }
 
+  const QUESTIONS = {
+    gender: 'What is your gender?',
+    race_ethnicity: 'What is your race or ethnicity?',
+    veteran_status: 'What is your veteran status?',
+    disability_status: 'Do you have a disability?',
+  };
+
+  async function loadAnswers() {
+    const saved = await send('answers');
+    for (const input of document.querySelectorAll('[data-answer]')) {
+      const a = saved.find((x) => x.question_key === input.dataset.answer);
+      input.value = a ? a.answer : '';
+    }
+  }
+
   async function render() {
     const s = await send('status');
     $('signed-out').hidden = s.signedIn;
@@ -38,6 +53,7 @@
       const v = s.settings[input.dataset.setting];
       if (input.type === 'checkbox') input.checked = !!v; else input.value = v || '';
     }
+    await loadAnswers().catch(() => {});
   }
 
   $('login-form').addEventListener('submit', async (e) => {
@@ -63,6 +79,22 @@
       } catch (err) { say(err.message, true); }
     });
   }
+
+  $('save-answers').addEventListener('click', async () => {
+    say('Saving…');
+    try {
+      let n = 0;
+      for (const input of document.querySelectorAll('[data-answer]')) {
+        const answer = input.value.trim();
+        if (!answer) continue;
+        await send('saveAnswer', { answer: {
+          question_key: input.dataset.answer, question_text: QUESTIONS[input.dataset.answer],
+          answer, sensitive: true, reuse_allowed: true } });
+        n += 1;
+      }
+      say(`Saved ${n} answer${n === 1 ? '' : 's'}.`);
+    } catch (err) { say(err.message, true); }
+  });
 
   $('fill-now').addEventListener('click', async () => {
     say('Filling…');

@@ -34,6 +34,9 @@
         Prepare a tailored resume and cover letter for each job</label>
       <label class="check"><input type="checkbox" data-setting="allowDrafts">
         Attach tailored documents before I approve them</label>
+      <label class="check"><input type="checkbox" data-setting="generalAnswers">
+        Answer common questions generally (why us, salary, start date) and decline
+        demographic questions I have not answered below</label>
       <label class="check"><input type="checkbox" data-setting="useLlm">
         Let AI rephrase documents (checked against my verified facts)</label>
       <label class="check"><input type="checkbox" data-setting="recordOnSubmit">
@@ -42,6 +45,24 @@
         Replace answers already in the form</label>
       <label for="dashboard-url">Dashboard</label>
       <input id="dashboard-url" type="url" data-setting="dashboardUrl">
+    </fieldset>
+    <fieldset>
+      <legend>My self-identification (voluntary questions)</legend>
+      <p class="fine">Saved to your profile as private answers that may be reused. Leave a box
+        empty to decline that question.</p>
+      <label for="ans-gender">Gender</label>
+      <input id="ans-gender" data-answer="gender" list="gender-list">
+      <label for="ans-race">Race / ethnicity</label>
+      <input id="ans-race" data-answer="race_ethnicity" list="race-list">
+      <label for="ans-veteran">Veteran status</label>
+      <input id="ans-veteran" data-answer="veteran_status" list="veteran-list">
+      <label for="ans-disability">Disability</label>
+      <input id="ans-disability" data-answer="disability_status" list="disability-list">
+      <datalist id="gender-list"><option value="Male"><option value="Female"><option value="Non-binary"></datalist>
+      <datalist id="race-list"><option value="Asian"><option value="Black or African American"><option value="Hispanic or Latino"><option value="White"><option value="Two or more races"></datalist>
+      <datalist id="veteran-list"><option value="I am not a protected veteran"><option value="I am a protected veteran"></datalist>
+      <datalist id="disability-list"><option value="No, I do not have a disability"><option value="Yes, I have a disability"></datalist>
+      <button id="save-answers">Save answers</button>
     </fieldset>
     <div class="row">
       <button id="open-dashboard">Open dashboard</button>

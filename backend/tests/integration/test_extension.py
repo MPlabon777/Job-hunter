@@ -215,8 +215,10 @@ async def test_fill_plan_uses_only_verified_information(client: httpx.AsyncClien
     # No saved answer for sponsorship: the user answers it; nothing is guessed.
     assert escalated["q_sponsorship"]["required"] is True
     assert "q_sponsorship" not in values
-    # Sensitive and secret fields are never filled.
-    assert "eeo_gender" not in values and "Gender" in plan["skipped_optional"]
+    # Secret fields are never filled. The voluntary gender question has no saved answer, so it
+    # gets the form's own "decline" option.
+    assert values["eeo_gender"]["value"] == "I don't wish to answer"
+    assert values["eeo_gender"]["source"] == "general_answer"
     assert "jh-12" not in values and "g-recaptcha-response" not in values
     assert plan["complete"] is False
     assert any("draft" in n for n in plan["notes"])
@@ -325,3 +327,97 @@ async def test_users_cannot_use_each_others_documents_or_applications(
     assert r.status_code == 404
     # Mallory's own resolve did not reveal that Jane applied or prepared anything.
     assert (await _resolve(client, h)).json()["application_id"] is None
+
+
+GENERAL_FIELDS: list[dict[str, Any]] = [
+    {"name": "q_why", "label": "Why do you want to work at Acme?", "kind": "textarea",
+     "required": True},
+    {"name": "q_about", "label": "Tell us about yourself", "kind": "textarea", "max_length": 300},
+    {"name": "q_salary", "label": "What are your salary expectations?", "kind": "text"},
+    {"name": "q_salary_n", "label": "Desired salary (USD)", "kind": "number", "required": True},
+    {"name": "q_start", "label": "When can you start?", "kind": "select",
+     "options": ["Immediately", "2 weeks", "Flexible / negotiable"]},
+    {"name": "q_reloc", "label": "Are you willing to relocate?", "kind": "radio",
+     "required": True, "options": ["Yes", "No"]},
+    {"name": "q_custom", "label": "Describe a time you designed a Kafka consumer test harness.",
+     "kind": "textarea", "required": True},
+    {"name": "eeo_gender", "label": "Gender", "kind": "select",
+     "options": ["Male", "Female", "Decline to self-identify"]},
+    {"name": "eeo_race", "label": "Race", "kind": "select",
+     "options": ["Asian (Not Hispanic or Latino)", "White (Not Hispanic or Latino)",
+                 "Decline to self-identify"]},
+    {"name": "eeo_veteran", "label": "Veteran status", "kind": "radio",
+     "options": ["I identify as one or more of the classifications of protected veteran",
+                 "I am not a protected veteran", "I don't wish to answer"]},
+    {"name": "eeo_disability", "label": "Disability status", "kind": "select",
+     "options": ["Yes, I have a disability (or previously had a disability)",
+                 "No, I do not have a disability and have not had one in the past",
+                 "I do not want to answer"]},
+]
+
+
+async def _plan(client: httpx.AsyncClient, h: dict[str, str], job_id: str,
+                **extra: Any) -> dict[str, Any]:
+    r = await client.post("/api/v1/extension/fill-plan", headers=h, json={
+        "job_id": job_id, "page_url": PAGE, "fields": GENERAL_FIELDS, **extra})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_general_answers_for_common_questions(client: httpx.AsyncClient) -> None:
+    auth = await ready_user(client, search=False)
+    h = auth["headers"]
+    await _profile(client, h)
+    job_id = (await _resolve(client, h)).json()["job_id"]
+    facts = [f["payload"].get("text", "") for f in
+             (await client.get("/api/v1/profile/facts", headers=h)).json()
+             if f["kind"] == "bullet"]
+
+    plan = await _plan(client, h, job_id)
+    values = {v["name"]: v for v in plan["values"]}
+    why = values["q_why"]
+    assert why["source"] == "general_answer" and why["source_ref"] == "motivation"
+    assert "Senior SDET role at Acme Inc." in why["value"]
+    # The only experience claim is a verified bullet, quoted as it is.
+    assert any(text and text.rstrip(".") in why["value"] for text in facts)
+    assert len(values["q_about"]["value"]) <= 300
+    assert values["q_salary"]["value"] == "Open to discussion"
+    assert values["q_start"]["value"] == "Flexible / negotiable"
+    # No saved answers yet: every voluntary demographic question is declined.
+    assert values["eeo_gender"]["value"] == "Decline to self-identify"
+    assert values["eeo_race"]["value"] == "Decline to self-identify"
+    assert values["eeo_veteran"]["value"] == "I don't wish to answer"
+    assert values["eeo_disability"]["value"] == "I do not want to answer"
+    assert all(values[k]["sensitive"] for k in ("eeo_gender", "eeo_race"))
+
+    # Questions that need the user's own facts or a number stay with the user.
+    escalated = {e["name"] for e in plan["escalations"]}
+    assert {"q_salary_n", "q_reloc", "q_custom"} <= escalated
+    assert not {"q_why", "q_salary", "q_start"} & escalated
+    assert any("general answers" in n for n in plan["notes"])
+
+    # Turned off, the old behaviour returns: nothing general is filled.
+    off = await _plan(client, h, job_id, general_answers=False)
+    assert not any(v["source"] == "general_answer" for v in off["values"])
+    assert "q_why" in {e["name"] for e in off["escalations"]}
+
+
+async def test_saved_self_identification_answers_are_used(client: httpx.AsyncClient) -> None:
+    auth = await ready_user(client, search=False)
+    h = auth["headers"]
+    job_id = (await _resolve(client, h)).json()["job_id"]
+    for key, answer in (("gender", "Male"), ("race_ethnicity", "Asian"),
+                        ("veteran_status", "I am not a protected veteran"),
+                        ("disability_status", "No")):
+        r = await client.put("/api/v1/profile/answers", headers=h, json={
+            "question_key": key, "question_text": f"{key}?", "answer": answer,
+            "sensitive": True, "reuse_allowed": True})
+        assert r.status_code == 200, r.text
+
+    values = {v["name"]: v for v in (await _plan(client, h, job_id))["values"]}
+    assert values["eeo_gender"] == {**values["eeo_gender"], "value": "Male",
+                                    "source": "saved_answer"}
+    assert values["eeo_race"]["value"] == "Asian (Not Hispanic or Latino)"
+    assert values["eeo_veteran"]["value"] == "I am not a protected veteran"
+    assert values["eeo_disability"]["value"] == (
+        "No, I do not have a disability and have not had one in the past")

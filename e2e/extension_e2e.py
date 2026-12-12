@@ -8,7 +8,9 @@ mock ATS (never a real employer).
 It registers a fresh user with a verified synthetic resume, signs in through the extension's
 own popup, opens an application form, and checks that the extension:
   - fills profile fields and saved answers, and attaches a tailored resume and cover letter;
-  - leaves an unanswered question and the voluntary EEO questions for the user;
+  - answers common questions ("why us", salary) generally and uses the self-identification
+    answers the user saved in the popup;
+  - leaves a question it has no answer for to the user;
   - does not submit anything by itself;
 and that after the user answers and clicks submit, the employer receives the documents and
 Job-Hunter records the application as applied.
@@ -98,6 +100,12 @@ def run(shots: Path | None) -> None:
         popup.get_by_label("Let AI rephrase documents (checked against my verified facts)"
                            ).uncheck()  # no LLM key in tests: use the deterministic path
         expect(popup.get_by_text("Saved.")).to_be_visible()
+        expect(popup.get_by_label("Answer common questions generally")).to_be_checked()
+        # Voluntary self-identification answers, saved to the user's own profile.
+        popup.get_by_label("Gender").fill("Male")
+        popup.get_by_label("Veteran status").fill("I am not a protected veteran")
+        popup.get_by_role("button", name="Save answers").click()
+        expect(popup.get_by_text("Saved 2 answers.")).to_be_visible()
         popup.close()
 
         # Open an application form: the extension fills it on its own.
@@ -122,16 +130,19 @@ def run(shots: Path | None) -> None:
         assert files["resume"][0][0] == "Jane_Tester_Resume.docx", files
         assert files["letter"][0][0] == "Jane_Tester_Cover_Letter.docx", files
         assert files["resume"][0][1] > 1000 and files["letter"][0][1] > 1000, files
-        # Optional questions without a confirmed answer stay empty: nothing is made up.
-        expect(page.locator("#q_why")).to_have_value("")
-        expect(page.locator("#q_salary")).to_have_value("")
+        # Common questions get general answers built from the job and verified facts.
+        why = page.locator("#q_why").input_value()
+        assert "Senior SDET role at Acme Robotics" in why, why
+        expect(page.locator("#q_salary")).to_have_value("Open to discussion")
+        expect(panel.get_by_text("General answers (2)")).to_be_visible()
 
         # Left for the user: the sponsorship question (no saved answer) and the EEO questions.
         expect(panel.get_by_text("Needs you (1)")).to_be_visible()
         expect(panel.get_by_text("No confirmed answer for this question")).to_be_visible()
         expect(page.locator("input[name=q_sponsorship]:checked")).to_have_count(0)
-        expect(page.locator("#eeo_gender")).to_have_value("")
-        expect(page.locator("#eeo_veteran")).to_have_value("")
+        # Self-identification comes from the answers the user saved in the popup.
+        expect(page.locator("#eeo_gender")).to_have_value("Male")
+        expect(page.locator("#eeo_veteran")).to_have_value("I am not a protected veteran")
         assert page.locator("fieldset[data-jh-needs-you]").count() == 1
         expect(panel.get_by_text("is a draft you have not approved yet").first).to_be_visible()
 
@@ -152,7 +163,8 @@ def run(shots: Path | None) -> None:
         assert subs[0]["fields"]["first_name"] == "Jane"
         assert subs[0]["fields"]["q_work_auth"] == "Yes"
         assert subs[0]["fields"]["q_sponsorship"] == "No"
-        assert subs[0]["fields"]["eeo_gender"] == ""
+        assert subs[0]["fields"]["eeo_gender"] == "Male"
+        assert subs[0]["fields"]["q_salary"] == "Open to discussion"
 
         # Job-Hunter recorded the user's submission.
         deadline = time.time() + 10
