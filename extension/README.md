@@ -70,8 +70,9 @@ click **Fill this page now** in the toolbar popup.
 The panel can be minimized (–) or dragged by its title bar, and it tucks itself away when you
 click into a field it covers.
 
-Custom widgets that are not real form controls (some React dropdowns, for example) cannot be
-filled; they show up in the panel as questions for you.
+Custom dropdowns built as ARIA comboboxes, such as the react-select questions on Greenhouse's
+newer boards, are opened and the matching option is clicked; the extension then checks that the
+choice took. Other custom widgets it cannot operate show up in the panel as questions for you.
 
 ## Security notes
 

@@ -199,6 +199,26 @@ def run(shots: Path | None) -> None:
         page.goto(f"{ATS}{job_path}")
         expect(panel.get_by_text("You already applied to this job")).to_be_visible(timeout=60000)
         shot(page, shots, "03-already-applied-warning")
+
+        # Custom dropdowns, as on Greenhouse's newer boards (react-select markup).
+        remix = ctx.new_page()
+        remix.goto(f"{ATS}/acme-robotics/jobs/remix-{int(time.time())}")
+        rpanel = remix.locator("#job-hunter-panel")
+        expect(rpanel.get_by_text("Review the page, then submit it yourself")).to_be_visible(
+            timeout=60000)
+        shot(remix, shots, "04-custom-dropdowns")
+        values = remix.evaluate("""() => Object.fromEntries(
+            [...document.querySelectorAll('input[type=hidden]')].map(i => [i.name, i.value]))""")
+        assert values["q_work_auth"] == "Yes", values
+        assert values["eeo_gender"] == "Male", values
+        assert values["eeo_veteran"] == "I am not a protected veteran", values
+        expect(remix.locator(".select__single-value")).to_have_count(3)
+        expect(remix.locator(".select__menu")).to_have_count(0)
+        remix.get_by_label("No").last.check()
+        remix.locator("#submit_app").click()
+        expect(remix.get_by_text("Thank you for applying!")).to_be_visible()
+        sub = httpx.get(f"{ATS}/api/submissions").json()[-1]
+        assert sub["fields"]["q_work_auth"] == "Yes", sub
         ctx.close()
     print("extension e2e: OK")
 

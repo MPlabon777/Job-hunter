@@ -88,13 +88,13 @@
       }
 
       p.progress('Filling the form');
-      const fields = kit.extractFields(form);
+      const fields = await kit.readComboOptions(kit.extractFields(form), form);
       const plan = await send('fillPlan', { body: {
         job_id: job.job_id, page_url: location.href, fields, trigger,
         resume_version_id: state.resumeId, cover_letter_id: state.letterId,
         allow_drafts: settings.allowDrafts, general_answers: settings.generalAnswers,
       } });
-      const report = kit.applyValues(form, plan.values, { overwrite: settings.overwrite });
+      const report = await kit.applyAll(form, plan.values, { overwrite: settings.overwrite });
       const files = await attachDocuments(form, plan.files, settings);
       kit.markForUser(form, plan.escalations);
       const needs = plan.escalations.filter((e) => e.required || e.sensitive)

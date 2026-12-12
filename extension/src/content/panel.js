@@ -80,7 +80,8 @@
       this._draggable();
       // Never sit on top of the field the user is working in: get out of the way.
       this._onFocus = (e) => {
-        if (this.collapsed || !e.target || !e.target.getBoundingClientRect) return;
+        // While filling, the extension itself focuses fields (to open dropdowns): ignore that.
+        if (this.busy || this.collapsed || !e.target || !e.target.getBoundingClientRect) return;
         if (this.covers(e.target)) this.setCollapsed(true);
       };
       document.addEventListener('focusin', this._onFocus, true);
@@ -129,7 +130,10 @@
       if (this.actions.onClose) this.actions.onClose();
     }
 
-    _set(...nodes) { this.bodyEl.replaceChildren(...nodes.filter(Boolean)); }
+    _set(...nodes) {
+      this.busy = false;
+      this.bodyEl.replaceChildren(...nodes.filter(Boolean));
+    }
 
     offer(message) {
       this._set(el('div', { class: 'status' }, message),
@@ -139,6 +143,7 @@
 
     progress(message) {
       this._set(el('div', { class: 'status', 'aria-live': 'polite' }, `${message}…`));
+      this.busy = true;
     }
 
     error(message, canRetry = true) {

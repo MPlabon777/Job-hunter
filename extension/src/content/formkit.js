@@ -92,6 +92,15 @@
     const out = new Map();
     let n = 0;
     for (const el of scope.querySelectorAll('input, select, textarea')) {
+      if (isCombobox(el)) {
+        let key = el.getAttribute(KEY_ATTR);
+        if (!key) { key = el.id || el.name || `jh-${n}`; el.setAttribute(KEY_ATTR, key); }
+        n += 1;
+        out.set(key, { name: key, label: labelFor(el, scope).slice(0, 1000), kind: 'select',
+          required: el.required || el.getAttribute('aria-required') === 'true',
+          options: [], accept: null, custom: true });
+        continue;
+      }
       const kind = kindOf(el);
       if (SKIP_TYPES.has((el.getAttribute('type') || '').toLowerCase())) continue;
       if (el.disabled || kind === 'hidden') continue;
@@ -287,6 +296,133 @@
       labelFor(el) || el.value;
   }
 
+  // ---- custom dropdowns (react-select and other ARIA comboboxes) ------------------------
+
+  /** A text input that is really a dropdown, like Greenhouse's react-select questions. */
+  function isCombobox(el) {
+    return el.tagName === 'INPUT' && el.getAttribute('role') === 'combobox' &&
+      kindOf(el) !== 'hidden';
+  }
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function comboBox(el) {
+    return el.closest('.select__container, [class*="select__container"], ' +
+      '[class*="select-shell"], [data-provides="select"]') ||
+      el.closest('[class*="container"]') || el.parentElement;
+  }
+
+  function comboOptions(el) {
+    const doc = el.ownerDocument;
+    const ids = `${el.getAttribute('aria-controls') || ''} ${el.getAttribute('aria-owns') || ''}`
+      .trim().split(/\s+/).filter(Boolean);
+    for (const id of ids) {
+      const list = doc.getElementById(id);
+      if (list) {
+        const opts = [...list.querySelectorAll('[role="option"]')];
+        if (opts.length) return opts;
+      }
+    }
+    const box = comboBox(el);
+    const local = box ? [...box.querySelectorAll('[role="option"], [class*="__option"]')] : [];
+    if (local.length) return local;
+    // Menus portalled to <body>: the only open listbox on the page.
+    const lists = [...doc.querySelectorAll('[role="listbox"]')].filter((l) => isVisible(l));
+    return lists.length === 1 ? [...lists[0].querySelectorAll('[role="option"]')] : [];
+  }
+
+  function key(el, k) {
+    const view = el.ownerDocument.defaultView;
+    el.dispatchEvent(new view.KeyboardEvent('keydown', { key: k, code: k, bubbles: true,
+      cancelable: true }));
+  }
+
+  function mouse(el, type) {
+    const view = el.ownerDocument.defaultView;
+    el.dispatchEvent(new view.MouseEvent(type, { bubbles: true, cancelable: true, button: 0 }));
+  }
+
+  async function openCombo(el) {
+    el.focus();
+    key(el, 'ArrowDown');
+    await sleep(60);
+    if (comboOptions(el).length) return comboOptions(el);
+    const control = el.closest('[class*="control"]') || comboBox(el);
+    if (control) mouse(control, 'mousedown');
+    await sleep(120);
+    return comboOptions(el);
+  }
+
+  async function closeCombo(el) {
+    key(el, 'Escape');
+    el.blur();
+    await sleep(30);
+  }
+
+  /** Read the options of each custom dropdown by opening it briefly. */
+  async function readComboOptions(fields, root) {
+    for (const f of fields) {
+      if (!f.custom) continue;
+      const el = find(root, f.name)[0];
+      if (!el) continue;
+      const opts = await openCombo(el);
+      f.options = opts.map((o) => clean(o.textContent)).filter(Boolean).slice(0, 500);
+      await closeCombo(el);
+    }
+    for (const f of fields) delete f.custom;
+    return fields;
+  }
+
+  function comboSelected(el) {
+    const box = comboBox(el);
+    if (!box) return '';
+    const v = box.querySelector('[class*="single-value"], [class*="singleValue"], ' +
+      '[class*="multi-value__label"]');
+    return v ? clean(v.textContent) : '';
+  }
+
+  function pick(options, wanted) {
+    const w = norm(wanted);
+    const exact = options.filter((o) => norm(o.textContent) === w);
+    if (exact.length) return exact[0];
+    const starts = options.filter((o) => norm(o.textContent).startsWith(w));
+    if (starts.length === 1) return starts[0];
+    const has = options.filter((o) => norm(o.textContent).includes(w));
+    return has.length === 1 ? has[0] : null;
+  }
+
+  /** Choose a value in a custom dropdown the way a person would, then check it took. */
+  async function fillCombobox(el, value, overwrite) {
+    if (!overwrite && comboSelected(el)) return 'kept';
+    let option = pick(await openCombo(el), value);
+    if (!option) {
+      // Search-as-you-type dropdowns (cities, schools) list matches only after typing.
+      setNativeValue(el, value);
+      await sleep(400);
+      option = pick(comboOptions(el), value);
+    }
+    if (!option) { await closeCombo(el); return 'no_option'; }
+    mouse(option, 'mousedown');
+    option.click();
+    await sleep(60);
+    const chosen = comboSelected(el);
+    if (!chosen && el.getAttribute('aria-expanded') === 'true') await closeCombo(el);
+    el.blur();
+    return norm(chosen) === norm(option.textContent) ? 'filled' : 'failed';
+  }
+
+  /** applyValues plus custom dropdowns, which need to be opened and clicked. */
+  async function applyAll(root, values, opts) {
+    const report = applyValues(root, values, opts);
+    for (const r of report) {
+      if (r.result !== 'custom') continue;
+      const el = find(root, r.name)[0];
+      const v = values.find((x) => x.name === r.name);
+      r.result = await fillCombobox(el, v.value, !!(opts && opts.overwrite));
+    }
+    return report;
+  }
+
   /**
    * Apply plan.values to the form. Returns what happened to each field, so the panel can
    * say it. Files are attached separately (attachFile) because they arrive asynchronously.
@@ -298,6 +434,7 @@
       const els = find(root, v.name);
       if (!els.length) { report.push({ name: v.name, label: v.label, result: 'missing' }); continue; }
       const el = els[0];
+      if (isCombobox(el)) { report.push({ name: v.name, label: v.label, result: 'custom' }); continue; }
       const kind = kindOf(el);
       if (kind === 'password' || kind === 'hidden' || kind === 'file' ||
           SKIP_TYPES.has(kind)) {
@@ -386,7 +523,8 @@
       const els = find(root, e.name);
       if (!els.length) continue;
       const el = els[0];
-      const target = el.type === 'radio' ? (el.closest('fieldset') || el.parentElement) : el;
+      const target = el.type === 'radio' ? (el.closest('fieldset') || el.parentElement)
+        : isCombobox(el) ? (el.closest('[class*="control"]') || el) : el;
       target.style.outline = '2px solid #d97706';
       target.style.outlineOffset = '2px';
       target.setAttribute('title', `Job-Hunter: ${e.reason}`);
@@ -398,6 +536,6 @@
 
   return {
     KEY_ATTR, extractFields, findApplicationForm, hasCaptcha, readJob, companyFromUrl,
-    applyValues, attachFile, markForUser, labelFor,
+    applyValues, applyAll, readComboOptions, isCombobox, attachFile, markForUser, labelFor,
   };
 });
