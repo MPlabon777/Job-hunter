@@ -15,8 +15,14 @@
     .head { display: flex; align-items: center; gap: 8px; padding: 10px 12px;
       border-bottom: 1px solid #f3f4f6; font-weight: 600; }
     .head .dot { width: 8px; height: 8px; border-radius: 50%; background: #2563eb; }
-    .head .x { margin-left: auto; background: none; border: 0; font-size: 16px; cursor: pointer;
-      color: #6b7280; }
+    .head { cursor: move; user-select: none; }
+    .head .x, .head .min { background: none; border: 0; font-size: 16px; cursor: pointer;
+      color: #6b7280; padding: 0 4px; }
+    .head .min { margin-left: auto; }
+    .box.collapsed { width: auto; }
+    .box.collapsed .body { display: none; }
+    .box.collapsed .head { border-bottom: 0; }
+    .head .count { font-weight: 400; color: #92400e; }
     .body { padding: 10px 12px; }
     .status { color: #374151; }
     .err { color: #b91c1c; }
@@ -60,16 +66,68 @@
       this.shadow.append(el('style', {}, CSS));
       this.box = el('div', { class: 'box', role: 'dialog', 'aria-label': 'Job-Hunter' });
       this.bodyEl = el('div', { class: 'body' });
-      this.box.append(
-        el('div', { class: 'head' }, el('span', { class: 'dot' }), 'Job-Hunter',
-          el('button', { class: 'x', title: 'Close', 'aria-label': 'Close',
-            onclick: () => this.close() }, '×')),
-        this.bodyEl);
+      this.countEl = el('span', { class: 'count' });
+      this.minBtn = el('button', { class: 'min', title: 'Minimize', 'aria-label': 'Minimize',
+        onclick: () => this.setCollapsed(!this.collapsed) }, '–');
+      this.head = el('div', { class: 'head' }, el('span', { class: 'dot' }), 'Job-Hunter',
+        this.countEl, this.minBtn,
+        el('button', { class: 'x', title: 'Close', 'aria-label': 'Close',
+          onclick: () => this.close() }, '×'));
+      this.box.append(this.head, this.bodyEl);
       this.shadow.append(this.box);
       document.documentElement.append(this.host);
+      this.collapsed = false;
+      this._draggable();
+      // Never sit on top of the field the user is working in: get out of the way.
+      this._onFocus = (e) => {
+        if (this.collapsed || !e.target || !e.target.getBoundingClientRect) return;
+        if (this.covers(e.target)) this.setCollapsed(true);
+      };
+      document.addEventListener('focusin', this._onFocus, true);
     }
 
-    close() { this.host.remove(); if (this.actions.onClose) this.actions.onClose(); }
+    /** True when the panel overlaps this element on screen. */
+    covers(target) {
+      const a = this.box.getBoundingClientRect();
+      const b = target.getBoundingClientRect();
+      return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    }
+
+    setCollapsed(on) {
+      this.collapsed = on;
+      this.box.classList.toggle('collapsed', on);
+      this.minBtn.textContent = on ? '+' : '–';
+      this.minBtn.title = on ? 'Expand' : 'Minimize';
+      this.minBtn.setAttribute('aria-label', this.minBtn.title);
+    }
+
+    /** Drag the panel by its header, to anywhere on screen. */
+    _draggable() {
+      let start = null;
+      this.head.addEventListener('pointerdown', (e) => {
+        if (e.target.closest && e.target.closest('button')) return;
+        const r = this.box.getBoundingClientRect();
+        start = { x: e.clientX, y: e.clientY, left: r.left, top: r.top };
+        this.head.setPointerCapture(e.pointerId);
+      });
+      this.head.addEventListener('pointermove', (e) => {
+        if (!start) return;
+        const r = this.box.getBoundingClientRect();
+        const left = Math.min(Math.max(0, start.left + e.clientX - start.x), innerWidth - r.width);
+        const top = Math.min(Math.max(0, start.top + e.clientY - start.y), innerHeight - 40);
+        Object.assign(this.box.style, { left: `${left}px`, top: `${top}px`, right: 'auto',
+          bottom: 'auto' });
+      });
+      const stop = () => { start = null; };
+      this.head.addEventListener('pointerup', stop);
+      this.head.addEventListener('pointercancel', stop);
+    }
+
+    close() {
+      document.removeEventListener('focusin', this._onFocus, true);
+      this.host.remove();
+      if (this.actions.onClose) this.actions.onClose();
+    }
 
     _set(...nodes) { this.bodyEl.replaceChildren(...nodes.filter(Boolean)); }
 
@@ -92,6 +150,7 @@
     result(r) {
       const filled = r.report.filter((x) => x.result === 'filled');
       const kept = r.report.filter((x) => x.result === 'kept');
+      this.countEl.textContent = r.needs.length ? `· ${r.needs.length} need you` : '';
       const parts = [];
       parts.push(el('div', { class: 'status' },
         `Filled ${filled.length} field${filled.length === 1 ? '' : 's'}` +

@@ -58,6 +58,11 @@ def prepare_user(email: str) -> dict[str, str]:
             "question_text": "Are you legally authorized to work in the United States?",
             "answer": "Yes"})
         assert r.status_code == 200, r.text
+        r = c.put("/api/v1/profile/answers", headers=h, json={
+            "question_key": "consent_future",
+            "question_text": "I agree that my details may be kept for future openings",
+            "answer": "Yes"})
+        assert r.status_code == 200, r.text
         return h
 
 
@@ -134,6 +139,8 @@ def run(shots: Path | None) -> None:
         why = page.locator("#q_why").input_value()
         assert "Senior SDET role at Acme Robotics" in why, why
         expect(page.locator("#q_salary")).to_have_value("Open to discussion")
+        # A checkbox the plan says to tick really is ticked (a synthetic click used to undo it).
+        expect(page.locator("input[name=consent_future]")).to_be_checked()
         expect(panel.get_by_text("General answers (2)")).to_be_visible()
 
         # Left for the user: the sponsorship question (no saved answer) and the EEO questions.
@@ -145,6 +152,17 @@ def run(shots: Path | None) -> None:
         expect(page.locator("#eeo_veteran")).to_have_value("I am not a protected veteran")
         assert page.locator("fieldset[data-jh-needs-you]").count() == 1
         expect(panel.get_by_text("is a draft you have not approved yet").first).to_be_visible()
+
+        # At a narrow width the panel may sit over a field; focusing that field moves it away.
+        page.set_viewport_size({"width": 1100, "height": 900})
+        select = page.locator("#q_work_auth")
+        select.scroll_into_view_if_needed()
+        select.focus()
+        expect(panel.get_by_role("button", name="Expand")).to_be_visible()
+        select.click(trial=True)  # nothing covers it: Playwright would refuse the click
+        panel.get_by_role("button", name="Expand").click()
+        expect(panel.get_by_role("button", name="Minimize")).to_be_visible()
+        page.set_viewport_size({"width": 1280, "height": 1000})
 
         # Nothing was submitted by the extension.
         time.sleep(1)
@@ -165,6 +183,7 @@ def run(shots: Path | None) -> None:
         assert subs[0]["fields"]["q_sponsorship"] == "No"
         assert subs[0]["fields"]["eeo_gender"] == "Male"
         assert subs[0]["fields"]["q_salary"] == "Open to discussion"
+        assert subs[0]["fields"]["consent_future"] == "yes"
 
         # Job-Hunter recorded the user's submission.
         deadline = time.time() + 10
