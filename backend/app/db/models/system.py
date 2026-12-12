@@ -53,6 +53,8 @@ class AgentRun(IdMixin, Base):
     tokens_out: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     cost_usd: Mapped[Decimal] = mapped_column(Numeric(10, 4), default=0, nullable=False)
     trace_id: Mapped[str | None] = mapped_column(String(100))
+    summary: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    error: Mapped[str | None] = mapped_column(Text)
 
 
 class AgentLog(IdMixin, Base):

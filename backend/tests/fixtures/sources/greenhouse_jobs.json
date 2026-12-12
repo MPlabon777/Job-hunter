@@ -1,0 +1,10 @@
+{"jobs": [
+  {"id": 4012345, "title": "Software Engineer in Test", "updated_at": "2026-12-11T10:00:00-05:00", "first_published": "2026-12-11T09:00:00-05:00",
+   "location": {"name": "Remote - US"}, "absolute_url": "https://job-boards.greenhouse.io/examplepay/jobs/4012345",
+   "metadata": [{"name": "Employment Type", "value": "Full-time"}], "company_name": "ExamplePay",
+   "content": "&lt;p&gt;We need an SDET with &lt;strong&gt;Playwright&lt;/strong&gt; and Python.&lt;/p&gt;&lt;ul&gt;&lt;li&gt;3+ years of test automation&lt;/li&gt;&lt;li&gt;CI/CD with GitHub Actions&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;Salary range: $120,000 - $150,000&lt;/p&gt;"},
+  {"id": 4012399, "title": "Senior Account Manager", "updated_at": "2026-12-10T10:00:00Z",
+   "location": {"name": "New York, NY"}, "absolute_url": "https://job-boards.greenhouse.io/examplepay/jobs/4012399",
+   "metadata": [], "content": "&lt;p&gt;Manage accounts.&lt;/p&gt;"},
+  {"id": 4012400, "title": "", "location": {"name": "x"}, "absolute_url": "https://x"}
+]}

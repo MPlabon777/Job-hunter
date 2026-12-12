@@ -1,0 +1,8 @@
+{"count": 2, "results": [
+  {"id": "5012345678", "title": "<strong>Software Engineer in Test</strong>", "company": {"display_name": "ExamplePay Inc."},
+   "location": {"display_name": "Remote - US"}, "created": "2026-12-11T15:00:00Z", "redirect_url": "https://www.adzuna.com/land/ad/5012345678",
+   "description": "We need an SDET with Playwright and Python. 3+ years of test automation CI/CD with GitHub Actions...", "contract_time": "full_time", "salary_is_predicted": "1", "salary_min": 99999},
+  {"id": "5012345679", "title": "QA Analyst", "company": {"display_name": "Somewhere Health"},
+   "location": {"display_name": "Dallas, TX"}, "created": "2026-12-09T15:00:00Z", "redirect_url": "https://www.adzuna.com/land/ad/5012345679",
+   "description": "Manual testing of claims software.", "contract_type": "contract", "salary_is_predicted": "0", "salary_min": 70000, "salary_max": 80000}
+]}

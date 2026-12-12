@@ -15,6 +15,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
+- Dashboard: http://localhost:3000 (register an account there)
 - API: http://localhost:8000, interactive docs at http://localhost:8000/api/docs
 - Health: http://localhost:8000/health
 
@@ -31,10 +32,28 @@ uv run pytest
 Without Docker, any PostgreSQL 16 with pgvector works: run `infra/postgres/01-init.sql`
 and `infra/postgres/create-test-db.sh` as a superuser first.
 
+## Run the dashboard locally
+
+```bash
+cd frontend
+npm ci
+API_URL=http://localhost:8000 npm run dev   # proxies /api to the backend
+npm run typecheck && npm test               # type check and component tests
+```
+
+Browser smoke test against a running stack (mock jobs, no LLM):
+
+```bash
+cd backend && uv run python ../e2e/dashboard_smoke.py --shots /tmp/shots
+# set CHROME_PATH to use an installed Chrome instead of Playwright's Chromium
+```
+
 ## Repository layout
 
 ```
 backend/        FastAPI app, agents, workers, Alembic migrations, tests
+frontend/       Next.js dashboard
+e2e/            browser smoke tests against a running stack
 infra/          database bootstrap scripts
 docs/           architecture notes and phase reports
 ```

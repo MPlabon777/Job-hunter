@@ -1,0 +1,89 @@
+"use client";
+
+import Link from "next/link";
+import { Card, Empty, ErrorBox, Loading, PageHead, ScoreBadge, Stat, StatusBadge } from "@/components/ui";
+import { useAction, useApi } from "@/components/useApi";
+import { api } from "@/lib/api";
+import { FRESHNESS, humanize, timeAgo } from "@/lib/format";
+import type { AgentRun, Application, Fact, Job, Summary } from "@/lib/types";
+
+export default function Overview() {
+  const summary = useApi<Summary>("/reports/summary?days=7");
+  const top = useApi<Job[]>("/jobs?sort=score&limit=6");
+  const pending = useApi<Application[]>("/applications?status_filter=pending_approval");
+  const runs = useApi<AgentRun[]>("/agent-runs?limit=8");
+  const facts = useApi<Fact[]>("/profile/facts");
+  const search = useAction();
+
+  const runSearch = async () => {
+    await search.run(() => api("/searches", { method: "POST" }));
+    await Promise.all([summary.reload(), top.reload(), runs.reload()]);
+  };
+  const s = summary.data;
+  const verified = facts.data?.filter((f) => f.status === "verified").length ?? 0;
+  const unreviewed = facts.data?.filter((f) => f.status === "extracted").length ?? 0;
+
+  return (
+    <>
+      <PageHead title="Overview" sub="What your agents found and what needs you."
+        actions={<button className="btn btn-primary" disabled={search.busy} onClick={() => void runSearch()}>
+          {search.busy ? "Searching…" : "Search for jobs now"}</button>} />
+      <ErrorBox error={search.error ?? summary.error} />
+      {facts.data && verified === 0 && (
+        <div className="alert alert-warn">
+          {facts.data.length === 0 ? "Upload your resume to get started. " :
+            `${unreviewed} resume facts are waiting for review. `}
+          Agents only use facts you have verified. <Link href="/profile">Go to profile</Link>
+        </div>
+      )}
+      <div className="stats">
+        <Stat label="New jobs (7 days)" value={s?.jobs_discovered ?? "–"} href="/jobs" />
+        <Stat label="Highly relevant" value={s?.matches_by_category.highly_relevant ?? 0} href="/jobs?sort=score" />
+        <Stat label="Waiting for your approval" value={s?.pending_approvals ?? "–"} href="/applications?status=pending_approval" />
+        <Stat label="Applied (7 days)" value={s?.applications_submitted ?? "–"} href="/applications" />
+      </div>
+      <div className="grid-2">
+        <Card title="Needs your approval">
+          {pending.loading ? <Loading /> : !pending.data?.length ? <Empty title="Nothing to approve" /> : (
+            <ul className="list">
+              {pending.data.map((a) => (
+                <li key={a.id}><Link href={`/applications/${a.id}`}>{a.job_title}</Link>
+                  <span className="muted"> · {a.company}</span>
+                  <span className="right"><StatusBadge status={a.status} /></span></li>
+              ))}
+            </ul>
+          )}
+        </Card>
+        <Card title="Best matches" actions={<Link href="/jobs?sort=score" className="small">All jobs</Link>}>
+          {top.loading ? <Loading /> : !top.data?.length ? (
+            <Empty title="No jobs yet">Set your target titles in <Link href="/preferences">preferences</Link>, then run a search.</Empty>
+          ) : (
+            <ul className="list">
+              {top.data.map((j) => (
+                <li key={j.id}><ScoreBadge score={j.match_score} category={j.match_category} />
+                  <Link href={`/jobs/${j.id}`}>{j.title}</Link>
+                  <span className="muted"> · {j.company} · {FRESHNESS[j.freshness] ?? j.freshness}</span></li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
+      <Card title="Recent agent activity" actions={<Link href="/activity" className="small">All activity</Link>}>
+        {!runs.data?.length ? <Empty title="No agent runs yet" /> : (
+          <table className="table">
+            <tbody>
+              {runs.data.map((r) => (
+                <tr key={r.id}>
+                  <td><Link href={`/activity?run=${r.id}`}>{humanize(r.agent)} agent</Link></td>
+                  <td><StatusBadge status={r.status} /></td>
+                  <td className="muted">{timeAgo(r.started_at)}</td>
+                  <td className="muted small">{r.error ?? ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Card>
+    </>
+  );
+}

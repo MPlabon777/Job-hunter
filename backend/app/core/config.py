@@ -40,10 +40,28 @@ class Settings(BaseSettings):
     s3_secret_key: SecretStr | None = None
     s3_region: str = "us-east-1"
 
+    redis_url: str = "redis://localhost:6379/0"
+    celery_eager: bool = False  # run tasks inline (tests, simple local runs)
+    checkpoint_backend: Literal["postgres", "memory"] = "postgres"
+
+    # Job discovery
+    discovery_interval_minutes: int = 45
+    enabled_sources: Annotated[list[str], NoDecode] = ["greenhouse", "lever", "adzuna"]
+    adzuna_app_id: str = ""
+    adzuna_app_key: SecretStr = SecretStr("")
+    adzuna_country: str = "us"
+    mock_ats_base_url: str = "http://localhost:8100"
+
+    # LLM (OpenAI). Without a key, agents use their deterministic paths only.
+    openai_api_key: SecretStr = SecretStr("")
+    openai_model: str = "gpt-6.2-sol"
+    llm_timeout_seconds: float = 60.0
+    llm_max_retries: int = 2
+
     max_upload_bytes: int = 10 * 1024 * 1024
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
 
-    @field_validator("cors_origins", mode="before")
+    @field_validator("cors_origins", "enabled_sources", mode="before")
     @classmethod
     def _split_origins(cls, v: object) -> object:
         if isinstance(v, str):

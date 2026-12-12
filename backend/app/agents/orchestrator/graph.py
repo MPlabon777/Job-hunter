@@ -1,0 +1,380 @@
+"""Central Orchestrator: the LangGraph workflow that drives one application.
+
+    guard -> filter -> research -> resume -> cover_letter -> document_approval (interrupt)
+
+* Agents never call each other. Each node calls one agent with a typed input, stores the
+  typed output's IDs in the graph state, and the graph decides what runs next.
+* State is checkpointed per thread ("application:<id>"), so a workflow paused for approval
+  resumes exactly where it stopped, in any process.
+* The orchestrator holds the application's row lock for the whole run, so no other agent or
+  worker can change the same application concurrently.
+* Every node re-checks the global pause switch. Submission nodes are added in Phase 6;
+  nothing here can submit an application.
+"""
+
+import hashlib
+import json
+import operator
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Annotated, Any, Literal, TypedDict
+
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, RunnableConfig, interrupt
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.agents.cover_letter import agent as cover_letter_agent
+from app.agents.filtering import agent as filtering_agent
+from app.agents.research import agent as research_agent
+from app.agents.resume import agent as resume_agent
+from app.core.ids import uuid7
+from app.core.logging import get_logger
+from app.db.enums import ApplicationStatus, ApprovalStatus, AutomationMode, DocumentStatus
+from app.db.models import (
+    Application,
+    ApprovalRequest,
+    Company,
+    CoverLetter,
+    JobMatch,
+    JobPosting,
+    ResumeVersion,
+    UserPreferences,
+)
+from app.db.session import set_session_user
+from app.llm.provider import LLMProvider
+from app.services import applications as apps
+from app.services.audit import record as audit
+from app.services.notifications import notify
+from app.services.storage import Storage
+
+log = get_logger(__name__)
+ACTOR = "orchestrator"
+
+
+class PipelineState(TypedDict, total=False):
+    user_id: str
+    job_id: str
+    application_id: str
+    use_llm: bool
+    force: bool
+    score: int | None
+    category: str | None
+    analysis_id: str | None
+    resume_version_id: str | None
+    cover_letter_id: str | None
+    approval_request_id: str | None
+    outcome: str | None
+    halt_reason: str | None
+    steps: Annotated[list[str], operator.add]
+
+
+@dataclass
+class PipelineDeps:
+    sessionmaker: async_sessionmaker[AsyncSession]
+    llm: LLMProvider
+    storage: Storage
+
+
+def _deps(config: RunnableConfig) -> PipelineDeps:
+    return config["configurable"]["deps"]  # type: ignore[no-any-return]
+
+
+class _UserSession:
+    def __init__(self, deps: PipelineDeps, user_id: str) -> None:
+        self.deps, self.user_id = deps, uuid.UUID(user_id)
+
+    async def __aenter__(self) -> AsyncSession:
+        self.session = self.deps.sessionmaker()
+        await set_session_user(self.session, self.user_id)
+        return self.session
+
+    async def __aexit__(self, exc_type: object, *_: object) -> None:
+        if exc_type is None:
+            await self.session.commit()
+        else:
+            await self.session.rollback()
+        await self.session.close()
+
+
+async def _paused(session: AsyncSession, user_id: uuid.UUID) -> bool:
+    prefs = await session.get(UserPreferences, user_id)
+    return bool(prefs and prefs.automation_paused)
+
+
+async def _application(session: AsyncSession, state: PipelineState) -> Application:
+    app = await session.get(Application, uuid.UUID(state["application_id"]))
+    assert app is not None
+    return app
+
+
+# --- nodes ---------------------------------------------------------------------------------
+
+async def guard(state: PipelineState, config: RunnableConfig) -> dict[str, Any]:
+    async with _UserSession(_deps(config), state["user_id"]) as session:
+        prefs = await session.get(UserPreferences, uuid.UUID(state["user_id"]))
+        if prefs is None:
+            return {"halt_reason": "Set your job preferences first", "steps": ["guard"]}
+        if prefs.automation_paused:
+            return {"halt_reason": "Automation is paused", "steps": ["guard"]}
+        return {"steps": ["guard"]}
+
+
+async def filter_job(state: PipelineState, config: RunnableConfig) -> dict[str, Any]:
+    deps = _deps(config)
+    async with _UserSession(deps, state["user_id"]) as session:
+        user_id, job_id = uuid.UUID(state["user_id"]), uuid.UUID(state["job_id"])
+        await filtering_agent.run(session, filtering_agent.FilteringInput(
+            user_id=user_id, job_ids=[job_id], use_llm=state.get("use_llm", True)), deps.llm)
+        match = await session.scalar(
+            select(JobMatch).where(JobMatch.user_id == user_id, JobMatch.job_posting_id == job_id)
+            .order_by(JobMatch.created_at.desc()))
+        prefs = await session.get(UserPreferences, user_id)
+        assert match is not None and prefs is not None
+        update: dict[str, Any] = {"score": match.score, "category": match.category,
+                                  "steps": ["filter"]}
+        if not state.get("force"):
+            if not match.hard_filter_passed:
+                update["halt_reason"] = ("Rejected by your rules: "
+                                         + "; ".join(match.rejection_reasons))
+            elif (match.score or 0) < prefs.min_match_score:
+                update["halt_reason"] = (f"Score {match.score} is below your minimum of "
+                                         f"{prefs.min_match_score}")
+        return update
+
+
+async def research(state: PipelineState, config: RunnableConfig) -> dict[str, Any]:
+    deps = _deps(config)
+    async with _UserSession(deps, state["user_id"]) as session:
+        if await _paused(session, uuid.UUID(state["user_id"])):
+            return {"halt_reason": "Automation is paused", "steps": ["research"]}
+        out = await research_agent.run(session, research_agent.ResearchInput(
+            user_id=uuid.UUID(state["user_id"]), job_id=uuid.UUID(state["job_id"]),
+            use_llm=state.get("use_llm", True)), deps.llm)
+        app = await _application(session, state)
+        app.ats_type = out.ats_type
+        await apps.advance_to(session, app, ApplicationStatus.ANALYZED, ACTOR,
+                              {"analysis_id": str(out.analysis_id), "score": state.get("score")})
+        update: dict[str, Any] = {"analysis_id": str(out.analysis_id), "steps": ["research"]}
+        if "posting_closed" in out.legitimacy_flags and not state.get("force"):
+            update["halt_reason"] = "The posting is closed"
+        return update
+
+
+async def resume(state: PipelineState, config: RunnableConfig) -> dict[str, Any]:
+    deps = _deps(config)
+    async with _UserSession(deps, state["user_id"]) as session:
+        if await _paused(session, uuid.UUID(state["user_id"])):
+            return {"halt_reason": "Automation is paused", "steps": ["resume"]}
+        out = await resume_agent.run(session, resume_agent.ResumeInput(
+            user_id=uuid.UUID(state["user_id"]), job_id=uuid.UUID(state["job_id"]),
+            use_llm=state.get("use_llm", True)), deps.llm, deps.storage)
+        return {"resume_version_id": str(out.resume_version_id), "steps": ["resume"]}
+
+
+async def cover_letter(state: PipelineState, config: RunnableConfig) -> dict[str, Any]:
+    deps = _deps(config)
+    async with _UserSession(deps, state["user_id"]) as session:
+        user_id = uuid.UUID(state["user_id"])
+        if await _paused(session, user_id):
+            return {"halt_reason": "Automation is paused", "steps": ["cover_letter"]}
+        out = await cover_letter_agent.run(session, cover_letter_agent.CoverLetterInput(
+            user_id=user_id, job_id=uuid.UUID(state["job_id"]),
+            use_llm=state.get("use_llm", True)), deps.llm, deps.storage)
+        await session.flush()
+        app = await _application(session, state)
+        app.resume_version_id = uuid.UUID(state["resume_version_id"])  # type: ignore[arg-type]
+        app.cover_letter_id = out.cover_letter_id
+        await apps.advance_to(session, app, ApplicationStatus.MATERIALS_PREPARED, ACTOR, {
+            "resume_version_id": state["resume_version_id"],
+            "cover_letter_id": str(out.cover_letter_id)})
+        await apps.transition(session, app, ApplicationStatus.PENDING_APPROVAL, ACTOR)
+        snapshot = {"application_id": state["application_id"],
+                    "resume_version_id": state["resume_version_id"],
+                    "cover_letter_id": str(out.cover_letter_id)}
+        # Any older pending document approval for this application is superseded.
+        for old in (await session.scalars(select(ApprovalRequest).where(
+                ApprovalRequest.application_id == app.id,
+                ApprovalRequest.kind == "documents",
+                ApprovalRequest.status == ApprovalStatus.PENDING))).all():
+            old.status = ApprovalStatus.SUPERSEDED
+        approval = ApprovalRequest(
+            id=uuid7(), user_id=user_id, application_id=app.id, kind="documents",
+            payload_snapshot=snapshot,
+            snapshot_hash=hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode())
+            .hexdigest(),
+            status=ApprovalStatus.PENDING)
+        session.add(approval)
+        job = await session.get(JobPosting, app.job_posting_id)
+        company = await session.get(Company, job.company_id) if job and job.company_id else None
+        notify(session, user_id, "approval_needed",
+               f"Review documents: {job.title if job else 'job'}"
+               + (f" at {company.name}" if company else ""),
+               "A tailored resume and cover letter are ready for your approval.",
+               f"/applications/{app.id}")
+        return {"cover_letter_id": str(out.cover_letter_id),
+                "approval_request_id": str(approval.id), "steps": ["cover_letter"]}
+
+
+async def document_approval(state: PipelineState, config: RunnableConfig) -> dict[str, Any]:
+    # interrupt() must come first: on resume LangGraph re-runs this node from the top.
+    decision = interrupt({"kind": "documents", "application_id": state["application_id"],
+                          "resume_version_id": state.get("resume_version_id"),
+                          "cover_letter_id": state.get("cover_letter_id")})
+    approved = bool(decision.get("approved"))
+    reason = decision.get("reason")
+    async with _UserSession(_deps(config), state["user_id"]) as session:
+        user_id = uuid.UUID(state["user_id"])
+        now = datetime.now(UTC)
+        new_doc_status = DocumentStatus.APPROVED if approved else DocumentStatus.REJECTED
+        docs: list[ResumeVersion | CoverLetter | None] = []
+        if state.get("resume_version_id"):
+            docs.append(await session.get(ResumeVersion, uuid.UUID(state["resume_version_id"])))  # type: ignore[arg-type]
+        if state.get("cover_letter_id"):
+            docs.append(await session.get(CoverLetter, uuid.UUID(state["cover_letter_id"])))  # type: ignore[arg-type]
+        for doc in docs:
+            if doc is not None and doc.status == DocumentStatus.DRAFT:
+                doc.status, doc.decided_at = new_doc_status, now
+        approval = await session.get(ApprovalRequest,
+                                     uuid.UUID(state["approval_request_id"]))  # type: ignore[arg-type]
+        if approval is not None and approval.status == ApprovalStatus.PENDING:
+            approval.status = ApprovalStatus.APPROVED if approved else ApprovalStatus.REJECTED
+            approval.decided_at = now
+        app = await _application(session, state)
+        prefs = await session.get(UserPreferences, user_id)
+        mode = prefs.automation_mode if prefs else AutomationMode.RESEARCH_ONLY
+        if not approved:
+            await apps.transition(session, app, ApplicationStatus.MATERIALS_PREPARED, "user",
+                                  {"decision": "rejected", "reason": reason})
+            outcome = "materials_rejected"
+        elif mode == AutomationMode.RESEARCH_ONLY:
+            await apps.transition(session, app, ApplicationStatus.MATERIALS_PREPARED, "user",
+                                  {"decision": "approved", "mode": mode})
+            outcome = "approved_research_only"
+        else:
+            await apps.transition(session, app, ApplicationStatus.READY_TO_SUBMIT, "user",
+                                  {"decision": "approved", "mode": mode})
+            outcome = "ready_to_submit"
+        await audit(session, user_id=user_id, actor="user",
+                    action="documents.approved" if approved else "documents.rejected",
+                    target_type="application", target_id=str(app.id),
+                    details={"resume_version_id": state.get("resume_version_id"),
+                              "cover_letter_id": state.get("cover_letter_id")})
+        return {"outcome": outcome, "steps": ["document_approval"]}
+
+
+def _next(after: str) -> Any:
+    def route(state: PipelineState) -> str:
+        return END if state.get("halt_reason") else after
+    return route
+
+
+def build_graph(checkpointer: BaseCheckpointSaver | None) -> Any:  # type: ignore[type-arg]
+    g = StateGraph(PipelineState)
+    g.add_node("guard", guard)
+    g.add_node("filter", filter_job)
+    g.add_node("research", research)
+    g.add_node("resume", resume)
+    g.add_node("cover_letter", cover_letter)
+    g.add_node("document_approval", document_approval)
+    g.add_edge(START, "guard")
+    g.add_conditional_edges("guard", _next("filter"))
+    g.add_conditional_edges("filter", _next("research"))
+    g.add_conditional_edges("research", _next("resume"))
+    g.add_conditional_edges("resume", _next("cover_letter"))
+    g.add_conditional_edges("cover_letter", _next("document_approval"))
+    g.add_edge("document_approval", END)
+    return g.compile(checkpointer=checkpointer)
+
+
+# --- public API ----------------------------------------------------------------------------
+
+PipelineStatus = Literal["halted", "awaiting_document_approval", "completed", "busy"]
+
+
+class PipelineResult(TypedDict):
+    application_id: str
+    status: PipelineStatus
+    state: dict[str, Any]
+
+
+def thread_id(application_id: uuid.UUID | str) -> str:
+    return f"application:{application_id}"
+
+
+async def _run(
+    deps: PipelineDeps, saver: BaseCheckpointSaver, app_id: uuid.UUID,  # type: ignore[type-arg]
+    user_id: uuid.UUID, graph_input: Any, *, reset: bool = False,
+) -> PipelineResult:
+    owner = f"orchestrator:{uuid7()}"
+    async with _UserSession(deps, str(user_id)) as session:
+        if not await apps.acquire_lock(session, app_id, owner):
+            return {"application_id": str(app_id), "status": "busy", "state": {}}
+        if reset:
+            app = await session.get(Application, app_id)
+            if app is not None and app.status == ApplicationStatus.PENDING_APPROVAL:
+                await apps.transition(session, app, ApplicationStatus.MATERIALS_PREPARED, ACTOR,
+                                      {"reason": "regenerating materials"})
+    try:
+        if reset:
+            # A fresh start replaces any earlier run of this application's workflow; done
+            # under the lock so a run in progress elsewhere is never disturbed.
+            await saver.adelete_thread(thread_id(app_id))
+        graph = build_graph(saver)
+        config: RunnableConfig = {"configurable": {"thread_id": thread_id(app_id),
+                                                   "deps": deps}}
+        await graph.ainvoke(graph_input, config)
+        snapshot = await graph.aget_state(config)
+    finally:
+        async with _UserSession(deps, str(user_id)) as session:
+            await apps.release_lock(session, app_id, owner)
+    values = dict(snapshot.values)
+    if snapshot.next and "document_approval" in snapshot.next:
+        status: PipelineStatus = "awaiting_document_approval"
+    elif values.get("halt_reason"):
+        status = "halted"
+    else:
+        status = "completed"
+    log.info("orchestrator.run", application_id=str(app_id), status=status,
+             steps=values.get("steps"))
+    return {"application_id": str(app_id), "status": status, "state": values}
+
+
+async def start(
+    deps: PipelineDeps, saver: BaseCheckpointSaver, user_id: uuid.UUID,  # type: ignore[type-arg]
+    job_id: uuid.UUID, *, use_llm: bool = True, force: bool = False,
+) -> PipelineResult:
+    """Prepare an application for a job. Re-running restarts the workflow from the top and
+    supersedes any pending document approval; the application row itself is reused."""
+    async with _UserSession(deps, str(user_id)) as session:
+        app = await apps.get_or_create(session, user_id, job_id, ACTOR)
+        if app.status not in (ApplicationStatus.DISCOVERED, ApplicationStatus.SHORTLISTED,
+                              ApplicationStatus.ANALYZED, ApplicationStatus.MATERIALS_PREPARED,
+                              ApplicationStatus.PENDING_APPROVAL, ApplicationStatus.FAILED):
+            return {"application_id": str(app.id), "status": "halted",
+                    "state": {"halt_reason": f"Application is already {app.status}"}}
+        app_id = app.id
+    state: PipelineState = {"user_id": str(user_id), "job_id": str(job_id),
+                            "application_id": str(app_id), "use_llm": use_llm, "force": force,
+                            "halt_reason": None, "outcome": None, "steps": []}
+    return await _run(deps, saver, app_id, user_id, state, reset=True)
+
+
+async def decide_documents(
+    deps: PipelineDeps, saver: BaseCheckpointSaver, user_id: uuid.UUID,  # type: ignore[type-arg]
+    application_id: uuid.UUID, *, approved: bool, reason: str | None = None,
+) -> PipelineResult:
+    graph = build_graph(saver)
+    config: RunnableConfig = {"configurable": {"thread_id": thread_id(application_id),
+                                               "deps": deps}}
+    snapshot = await graph.aget_state(config)
+    if not snapshot.next or "document_approval" not in snapshot.next:
+        return {"application_id": str(application_id), "status": "halted",
+                "state": {"halt_reason": "No document approval is pending for this application"}}
+    if snapshot.values.get("user_id") != str(user_id):
+        return {"application_id": str(application_id), "status": "halted",
+                "state": {"halt_reason": "No document approval is pending for this application"}}
+    return await _run(deps, saver, application_id, user_id,
+                      Command(resume={"approved": approved, "reason": reason}))
