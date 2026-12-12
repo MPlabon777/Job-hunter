@@ -6,12 +6,13 @@ from typing import Annotated
 import jwt
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.errors import AuthError
 from app.core.security import decode_access_token
 from app.db.models import User
-from app.db.session import get_session, set_session_user
+from app.db.session import get_session, get_sessionmaker, set_session_user
+from app.llm.provider import LLMProvider, get_llm
 from app.services.storage import Storage, get_storage
 
 _bearer = HTTPBearer(auto_error=False)
@@ -42,3 +43,17 @@ StorageDep = Annotated[Storage, Depends(get_storage)]
 
 def client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
+
+
+def get_llm_provider() -> LLMProvider:
+    return get_llm()
+
+
+def get_pipeline_sessionmaker() -> async_sessionmaker[AsyncSession]:
+    return get_sessionmaker()
+
+
+LLMDep = Annotated[LLMProvider, Depends(get_llm_provider)]
+PipelineSessionmakerDep = Annotated[
+    async_sessionmaker[AsyncSession], Depends(get_pipeline_sessionmaker)
+]

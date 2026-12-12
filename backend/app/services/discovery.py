@@ -37,6 +37,7 @@ class DiscoverySummary(BaseModel):
     duplicates: int = 0
     jobs_closed: int = 0
     relevant_new_for_user: int = 0
+    relevant_job_ids: list[uuid.UUID] = Field(default_factory=list)
     skipped_reasons: dict[str, int] = Field(default_factory=dict)
     invalid_boards: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
@@ -157,6 +158,7 @@ async def _store(
             session.add(UserJobState(user_id=user_id, job_posting_id=outcome.posting.id,
                                      state=UserJobStateValue.NEW))
             stats["relevant"] += 1
+            summary.relevant_job_ids.append(outcome.posting.id)
     stats["closed"] = await job_store.close_missing(
         session, source, list(set(complete_company_ids)), now
     )
