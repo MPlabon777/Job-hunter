@@ -21,6 +21,9 @@ dependencies = [
   "structlog>=24.4",
   "boto3>=1.35",
   "pgvector>=0.3",
+  "celery[redis]>=5.4",
+  "redis>=5.2",
+  "httpx>=0.28",
 ]
 
 [dependency-groups]
@@ -54,7 +57,7 @@ select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
 ignore = ["S101", "B008"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S105", "S106", "S107", "S608", "E501"]
+"tests/**" = ["S105", "S106", "S107", "S608", "E501", "ASYNC240"]
 "alembic/versions/**" = ["E501", "S608"]
 
 [tool.mypy]

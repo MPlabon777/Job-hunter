@@ -25,6 +25,9 @@ os.environ["STORAGE_BACKEND"] = "local"
 os.environ["STORAGE_LOCAL_PATH"] = tempfile.mkdtemp(prefix="jobhunter-test-")
 os.environ["COOKIE_SECURE"] = "false"
 os.environ["LOG_LEVEL"] = "WARNING"
+os.environ["ENABLED_SOURCES"] = "mock"
+os.environ["CELERY_EAGER"] = "true"
+os.environ["MOCK_ATS_BASE_URL"] = "http://mock-ats.test"
 
 import httpx  # noqa: E402
 import psycopg  # noqa: E402
@@ -49,7 +52,8 @@ def migrated_database() -> None:
 
 @pytest.fixture(autouse=True)
 def clean_tables() -> None:
-    tables = ", ".join(t.name for t in Base.metadata.sorted_tables)
+    # job_sources holds reference rows seeded by the migrations.
+    tables = ", ".join(t.name for t in Base.metadata.sorted_tables if t.name != "job_sources")
     with psycopg.connect(OWNER_DSN, autocommit=True) as conn:
         conn.execute(f"TRUNCATE {tables} CASCADE")
 

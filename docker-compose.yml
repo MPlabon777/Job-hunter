@@ -40,6 +40,7 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql+asyncpg://jobhunter_app:jobhunter_app@postgres:5432/jobhunter
+      REDIS_URL: redis://redis:6379/0
       STORAGE_BACKEND: local
       STORAGE_LOCAL_PATH: /app/data/uploads
     volumes:
@@ -55,6 +56,35 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
       retries: 10
+
+  worker:
+    build: ./backend
+    command: ["celery", "-A", "app.workers.celery_app", "worker", "-l", "INFO", "-Q", "celery"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://jobhunter_app:jobhunter_app@postgres:5432/jobhunter
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_BACKEND: local
+      STORAGE_LOCAL_PATH: /app/data/uploads
+    volumes:
+      - uploads:/app/data/uploads
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  beat:
+    build: ./backend
+    command: ["celery", "-A", "app.workers.celery_app", "beat", "-l", "INFO",
+              "--schedule", "/tmp/celerybeat-schedule"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://jobhunter_app:jobhunter_app@postgres:5432/jobhunter
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
 
 volumes:
   pgdata:
