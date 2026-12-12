@@ -29,7 +29,9 @@ jobs:
           psql -h localhost -U postgres -f ../infra/postgres/01-init.sql
           psql -h localhost -U postgres -c "CREATE DATABASE jobhunter_test OWNER jobhunter"
           psql -h localhost -U postgres -d jobhunter_test -c "CREATE EXTENSION citext; CREATE EXTENSION vector; GRANT USAGE ON SCHEMA public TO jobhunter_app; ALTER DEFAULT PRIVILEGES FOR ROLE jobhunter IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO jobhunter_app;"
-      - run: uv run ruff check app tests alembic
+      - name: Install Chromium for browser automation tests
+        run: uv run playwright install --with-deps chromium
+      - run: uv run ruff check app tests alembic mock_sites
       - run: uv run mypy app
       - run: uv run pytest -q
 

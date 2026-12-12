@@ -162,3 +162,13 @@ class AgentLogOut(Orm):
 
 class AgentRunDetail(AgentRunOut):
     logs: list[AgentLogOut] = Field(default_factory=list)
+
+
+class AnswerOut(Orm):
+    id: uuid.UUID
+    field_label: str
+    field_type: str
+    answer: str | None
+    source: str
+    source_ref: str | None
+    sensitive: bool

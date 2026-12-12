@@ -75,7 +75,7 @@ export default function AutomationPage() {
               </label>
             ))}
           </div>
-          <Notice tone="warn">Automatic submission to real employers is switched off in this build. Applications stop at “ready to submit” until submission is enabled and approved.</Notice>
+          <Notice tone="warn">Submission to real employer sites is switched off on this server. Until it is enabled, agents can fill and submit forms only on the bundled test site.</Notice>
           <div className="form-grid">
             <label>Daily application limit<input type="number" min={0} max={100} value={daily} onChange={(e) => setDaily(Number(e.target.value))} /></label>
             <label>Total application limit (blank for none)<input type="number" min={0} max={10000} value={total} onChange={(e) => setTotal(e.target.value)} /></label>

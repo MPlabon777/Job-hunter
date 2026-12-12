@@ -58,10 +58,20 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = 60.0
     llm_max_retries: int = 2
 
+    # Browser automation. Live navigation and submission to real employer sites stay OFF
+    # until explicitly enabled; until then only the hosts below (the mock ATS) are reachable.
+    live_submission_enabled: bool = False
+    submission_allowed_hosts: Annotated[list[str], NoDecode] = [
+        "localhost", "127.0.0.1", "mock-ats", "mock-ats.test"]
+    browser_executable_path: str | None = None  # e.g. /usr/bin/google-chrome; else bundled
+    browser_headless: bool = True
+    browser_timeout_seconds: float = 20.0
+    submit_timeout_seconds: float = 30.0
+
     max_upload_bytes: int = 10 * 1024 * 1024
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
 
-    @field_validator("cors_origins", "enabled_sources", mode="before")
+    @field_validator("cors_origins", "enabled_sources", "submission_allowed_hosts", mode="before")
     @classmethod
     def _split_origins(cls, v: object) -> object:
         if isinstance(v, str):

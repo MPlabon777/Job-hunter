@@ -152,3 +152,8 @@ export interface Summary {
   agent_runs_by_status: Record<string, number>; agent_runs_by_agent: Record<string, number>;
   tokens: { input: number; output: number }; unread_notifications: number;
 }
+
+export interface ApplicationAnswer {
+  id: string; field_label: string; field_type: string; answer: string | null;
+  source: string; source_ref: string | null; sensitive: boolean;
+}

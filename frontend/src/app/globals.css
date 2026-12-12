@@ -181,3 +181,4 @@ a.stat:hover { border-color: var(--brand); text-decoration: none; }
   .content { padding: 1rem; }
   .topbar { padding: .6rem 1rem; }
 }
+.shot { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; margin-top: .5rem; }

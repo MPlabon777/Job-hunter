@@ -105,6 +105,34 @@ def run(shots: Path | None) -> None:
         page.get_by_role("button", name="Resume automation").first.click()
         expect(page.get_by_text("Research only · running")).to_be_visible()
 
+        # Assisted submission to the mock ATS (needs it running at MOCK_ATS_BASE_URL).
+        page.get_by_text("Assisted application").click()
+        page.get_by_role("button", name="Save").click()
+        expect(page.get_by_text("Assisted · running")).to_be_visible()
+        page.get_by_role("link", name="Profile & resume").click()
+        for key, question, answer in (
+            ("work_authorization", "Are you legally authorized to work in the US?", "Yes"),
+            ("requires_sponsorship", "Will you require visa sponsorship?", "No"),
+        ):
+            page.get_by_label("Key").fill(key)
+            page.get_by_label("Question").fill(question)
+            page.get_by_label("Answer", exact=True).fill(answer)
+            page.get_by_role("button", name="Save answer").click()
+            expect(page.get_by_role("cell", name=question)).to_be_visible()
+        page.get_by_role("link", name="Jobs", exact=True).click()
+        page.get_by_role("link", name="Senior SDET").click()
+        page.get_by_role("button", name="Regenerate materials").click()
+        page.get_by_role("link", name="Review and approve them").click(timeout=60000)
+        page.get_by_role("button", name="Approve documents").click()
+        expect(page.get_by_text("The form has been filled")).to_be_visible(timeout=60000)
+        expect(page.get_by_role("cell", name="Your saved answer").first).to_be_visible()
+        shot(page, shots, "submission-preview")
+        page.get_by_role("button", name="Approve and submit").click()
+        expect(page.get_by_text("Confirmation:")).to_be_visible(timeout=60000)
+        shot(page, shots, "submitted")
+        page.get_by_role("link", name="Automation", exact=True).click()
+        expect(page.get_by_role("heading", name="Automation")).to_be_visible()
+
         page.reload()  # session survives a reload through the refresh cookie
         expect(page.get_by_role("heading", name="Automation")).to_be_visible()
         page.get_by_role("button", name="Sign out").click()
