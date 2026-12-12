@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from app.api.v1 import (
+    account,
     applications,
     auth,
     documents,
@@ -13,6 +14,7 @@ from app.api.v1 import (
     preferences,
     profile,
     resumes,
+    system,
 )
 from app.core.config import get_settings
 from app.core.errors import install_error_handlers
@@ -40,7 +42,7 @@ def create_app() -> FastAPI:
 
     v1 = APIRouter(prefix="/api/v1")
     for module in (auth, profile, preferences, resumes, jobs, documents, applications,
-                   notifications):
+                   notifications, system, account):
         v1.include_router(module.router)
     app.include_router(v1)
 

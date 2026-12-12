@@ -5,6 +5,7 @@ import uuid
 
 from sqlalchemy import select
 
+from app.agents.orchestrator import auto_prepare
 from app.agents.orchestrator.discovery_flow import discover_and_score
 from app.core.logging import get_logger
 from app.db.models import User
@@ -20,17 +21,26 @@ async def _discover(user_id: str, trigger: str) -> dict[str, object]:
     async with worker_session() as session:
         summary = await discover_and_score(session, uuid.UUID(user_id), build_adapters(),
                                            get_llm(), trigger=trigger)
-        return summary.model_dump(mode="json")
+        result = summary.model_dump(mode="json")
+        if trigger == "scheduled":
+            jobs = await auto_prepare.candidates(session, uuid.UUID(user_id))
+            result["auto_prepare"] = [str(j) for j in jobs]
+        return result
 
 
 @celery_app.task(name="app.workers.tasks.discover_for_user", bind=True, max_retries=2,
                  default_retry_delay=120)
 def discover_for_user(self, user_id: str, trigger: str = "scheduled") -> dict[str, object]:  # type: ignore[no-untyped-def]
     try:
-        return asyncio.run(_discover(user_id, trigger))
+        result = asyncio.run(_discover(user_id, trigger))
     except Exception as exc:
         log.warning("task.discover_failed", user_id=user_id, error=type(exc).__name__)
         raise self.retry(exc=exc) from exc
+    # Auto-prepare (opt-in): one orchestrator task per selected job. Each task takes the
+    # application's lock, so a duplicate dispatch cannot create a second application.
+    for job_id in result.get("auto_prepare", []):  # type: ignore[attr-defined]
+        prepare_application.delay(user_id, job_id)
+    return result
 
 
 async def _active_user_ids() -> list[str]:
@@ -79,3 +89,84 @@ def prepare_application(self, user_id: str, job_id: str, use_llm: bool = True,  
     except Exception as exc:
         log.warning("task.prepare_failed", user_id=user_id, error=type(exc).__name__)
         raise self.retry(exc=exc) from exc
+
+
+# --- recovery, notifications, health --------------------------------------------------------
+
+async def _sweep(user_id: str) -> dict[str, object]:
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from app.agents.application.agent import ApplyDeps
+    from app.agents.tracking import agent as tracking_agent
+    from app.core.config import get_settings
+    from app.services.storage import get_storage
+
+    engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
+    try:
+        deps = ApplyDeps(sessionmaker=async_sessionmaker(engine, expire_on_commit=False),
+                         storage=get_storage())
+        report = await tracking_agent.sweep(deps, uuid.UUID(user_id))
+        return report.model_dump(mode="json")
+    finally:
+        await engine.dispose()
+
+
+@celery_app.task(name="app.workers.tasks.recovery_sweep_for_user", bind=True, max_retries=2,
+                 default_retry_delay=60)
+def recovery_sweep_for_user(self, user_id: str) -> dict[str, object]:  # type: ignore[no-untyped-def]
+    try:
+        return asyncio.run(_sweep(user_id))
+    except Exception as exc:
+        log.warning("task.sweep_failed", user_id=user_id, error=type(exc).__name__)
+        raise self.retry(exc=exc) from exc
+
+
+@celery_app.task(name="app.workers.tasks.schedule_recovery")
+def schedule_recovery() -> int:
+    """Tracking agent sweep for every active user (paused users too: recovery is not
+    automation, it only makes state truthful)."""
+    user_ids = asyncio.run(_active_user_ids())
+    for user_id in user_ids:
+        recovery_sweep_for_user.delay(user_id)
+    return len(user_ids)
+
+
+async def _deliver(user_id: str) -> int:
+    from app.services.email import get_email_sender
+    from app.services.notifications import deliver_email
+
+    sender = get_email_sender()
+    if not sender.enabled:
+        return 0
+    async with worker_session() as session:
+        return await deliver_email(session, uuid.UUID(user_id), sender)
+
+
+@celery_app.task(name="app.workers.tasks.deliver_notifications")
+def deliver_notifications() -> int:
+    from app.services.email import get_email_sender
+
+    if not get_email_sender().enabled:
+        return 0
+    return sum(asyncio.run(_deliver(u)) for u in asyncio.run(_active_user_ids()))
+
+
+async def _digest(user_id: str, period: str) -> bool:
+    from app.services.notifications import send_digest
+
+    async with worker_session() as session:
+        return await send_digest(session, uuid.UUID(user_id), period) is not None  # type: ignore[arg-type]
+
+
+@celery_app.task(name="app.workers.tasks.send_digests")
+def send_digests(period: str = "daily") -> int:
+    return sum(1 for u in asyncio.run(_active_user_ids()) if asyncio.run(_digest(u, period)))
+
+
+@celery_app.task(name="app.workers.tasks.heartbeat")
+def heartbeat() -> bool:
+    from app.services.health import write_heartbeat
+
+    asyncio.run(write_heartbeat())
+    return True

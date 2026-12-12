@@ -9,8 +9,10 @@
   resumes exactly where it stopped, in any process.
 * The orchestrator holds the application's row lock for the whole run, so no other agent or
   worker can change the same application concurrently.
-* Every node re-checks the global pause switch. Submission nodes are added in Phase 6;
-  nothing here can submit an application.
+* Every node re-checks the global pause switch. Documents are approved by the user, or, only
+  in autonomous mode with the password-confirmed auto-approve setting, by policy.
+* Submission happens only in the submit node, through the Application agent, which enforces
+  the host allowlist, limits and the approved preview hash.
 """
 
 import hashlib
@@ -114,6 +116,13 @@ class _UserSession:
 async def _paused(session: AsyncSession, user_id: uuid.UUID) -> bool:
     prefs = await session.get(UserPreferences, user_id)
     return bool(prefs and prefs.automation_paused)
+
+
+async def _auto_documents(session: AsyncSession, user_id: uuid.UUID) -> bool:
+    """Autonomous mode with automatic document approval (password-confirmed, off by default)."""
+    prefs = await session.get(UserPreferences, user_id)
+    return bool(prefs and prefs.automation_mode == AutomationMode.AUTONOMOUS
+                and prefs.auto_approve_documents and not prefs.automation_paused)
 
 
 async def _application(session: AsyncSession, state: PipelineState) -> Application:
@@ -221,22 +230,31 @@ async def cover_letter(state: PipelineState, config: RunnableConfig) -> dict[str
         session.add(approval)
         job = await session.get(JobPosting, app.job_posting_id)
         company = await session.get(Company, job.company_id) if job and job.company_id else None
-        notify(session, user_id, "approval_needed",
-               f"Review documents: {job.title if job else 'job'}"
-               + (f" at {company.name}" if company else ""),
-               "A tailored resume and cover letter are ready for your approval.",
-               f"/applications/{app.id}")
+        if not await _auto_documents(session, user_id):
+            notify(session, user_id, "approval_needed",
+                   f"Review documents: {job.title if job else 'job'}"
+                   + (f" at {company.name}" if company else ""),
+                   "A tailored resume and cover letter are ready for your approval.",
+                   f"/applications/{app.id}")
         return {"cover_letter_id": str(out.cover_letter_id),
                 "approval_request_id": str(approval.id), "steps": ["cover_letter"]}
 
 
 async def document_approval(state: PipelineState, config: RunnableConfig) -> dict[str, Any]:
-    # interrupt() must come first: on resume LangGraph re-runs this node from the top.
-    decision = interrupt({"kind": "documents", "application_id": state["application_id"],
-                          "resume_version_id": state.get("resume_version_id"),
-                          "cover_letter_id": state.get("cover_letter_id")})
+    # Autonomous mode with automatic document approval (password-confirmed, off by default)
+    # skips the interrupt. The check is a read, so re-running this node on resume is safe;
+    # otherwise interrupt() comes first, since LangGraph re-runs the node from the top.
+    async with _UserSession(_deps(config), state["user_id"]) as session:
+        auto = await _auto_documents(session, uuid.UUID(state["user_id"]))
+    if auto:
+        decision: dict[str, Any] = {"approved": True, "reason": "automatic approval policy"}
+    else:
+        decision = interrupt({"kind": "documents", "application_id": state["application_id"],
+                              "resume_version_id": state.get("resume_version_id"),
+                              "cover_letter_id": state.get("cover_letter_id")})
     approved = bool(decision.get("approved"))
     reason = decision.get("reason")
+    decider = "auto_policy" if auto else "user"
     async with _UserSession(_deps(config), state["user_id"]) as session:
         user_id = uuid.UUID(state["user_id"])
         now = datetime.now(UTC)
@@ -258,18 +276,18 @@ async def document_approval(state: PipelineState, config: RunnableConfig) -> dic
         prefs = await session.get(UserPreferences, user_id)
         mode = prefs.automation_mode if prefs else AutomationMode.RESEARCH_ONLY
         if not approved:
-            await apps.transition(session, app, ApplicationStatus.MATERIALS_PREPARED, "user",
+            await apps.transition(session, app, ApplicationStatus.MATERIALS_PREPARED, decider,
                                   {"decision": "rejected", "reason": reason})
             outcome = "materials_rejected"
         elif mode == AutomationMode.RESEARCH_ONLY:
-            await apps.transition(session, app, ApplicationStatus.MATERIALS_PREPARED, "user",
+            await apps.transition(session, app, ApplicationStatus.MATERIALS_PREPARED, decider,
                                   {"decision": "approved", "mode": mode})
             outcome = "approved_research_only"
         else:
-            await apps.transition(session, app, ApplicationStatus.READY_TO_SUBMIT, "user",
+            await apps.transition(session, app, ApplicationStatus.READY_TO_SUBMIT, decider,
                                   {"decision": "approved", "mode": mode})
             outcome = "ready_to_submit"
-        await audit(session, user_id=user_id, actor="user",
+        await audit(session, user_id=user_id, actor=decider,
                     action="documents.approved" if approved else "documents.rejected",
                     target_type="application", target_id=str(app.id),
                     details={"resume_version_id": state.get("resume_version_id"),

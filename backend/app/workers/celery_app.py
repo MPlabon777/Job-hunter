@@ -1,6 +1,7 @@
 """Celery application: Redis broker, persistent queues, beat schedule."""
 
 from celery import Celery
+from celery.schedules import crontab
 
 from app.core.config import get_settings
 
@@ -21,6 +22,28 @@ celery_app.conf.update(
         "discovery-for-all-users": {
             "task": "app.workers.tasks.schedule_discovery",
             "schedule": settings.discovery_interval_minutes * 60.0,
+        },
+        "recovery-sweep": {
+            "task": "app.workers.tasks.schedule_recovery",
+            "schedule": settings.recovery_interval_minutes * 60.0,
+        },
+        "deliver-email-notifications": {
+            "task": "app.workers.tasks.deliver_notifications",
+            "schedule": 120.0,
+        },
+        "daily-digest": {
+            "task": "app.workers.tasks.send_digests",
+            "schedule": crontab(hour=8, minute=0),
+            "args": ("daily",),
+        },
+        "weekly-digest": {
+            "task": "app.workers.tasks.send_digests",
+            "schedule": crontab(hour=8, minute=0, day_of_week="mon"),
+            "args": ("weekly",),
+        },
+        "worker-heartbeat": {
+            "task": "app.workers.tasks.heartbeat",
+            "schedule": float(settings.worker_heartbeat_seconds),
         },
     },
 )

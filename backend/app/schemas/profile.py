@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
@@ -127,6 +127,20 @@ class PreferencesOut(BaseModel):
     notification_settings: dict[str, Any]
 
 
+DEFAULT_EMAIL_TYPES = ["approval_needed", "applied", "submission_uncertain", "digest"]
+
+
+class NotificationSettings(BaseModel):
+    """Stored in user_preferences.notification_settings."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email_enabled: bool = False
+    email_types: list[str] = Field(default_factory=lambda: list(DEFAULT_EMAIL_TYPES),
+                                   max_length=30)
+    digest: Literal["off", "daily", "weekly"] = "daily"
+
+
 class PreferencesUpdate(BaseModel):
     """Search preferences. Automation mode and limits change only through /automation."""
 
@@ -146,7 +160,7 @@ class PreferencesUpdate(BaseModel):
     min_match_score: int | None = Field(default=None, ge=0, le=100)
     freshness_days: int | None = Field(default=None, ge=1, le=60)
     score_weights: dict[str, float] | None = None
-    notification_settings: dict[str, Any] | None = None
+    notification_settings: NotificationSettings | None = None
 
     @field_validator("score_weights")
     @classmethod
@@ -168,6 +182,9 @@ class AutomationUpdate(BaseModel):
     automation_mode: AutomationMode | None = None
     daily_application_limit: int | None = Field(default=None, ge=0, le=100)
     total_application_limit: int | None = Field(default=None, ge=0, le=10000)
+    auto_prepare_applications: bool | None = None
+    auto_approve_documents: bool | None = None
+    max_auto_prepare_per_run: int | None = Field(default=None, ge=0, le=20)
     current_password: str | None = Field(default=None, max_length=128)
 
 
@@ -176,3 +193,6 @@ class AutomationState(BaseModel):
     automation_paused: bool
     daily_application_limit: int
     total_application_limit: int | None
+    auto_prepare_applications: bool = False
+    auto_approve_documents: bool = False
+    max_auto_prepare_per_run: int = 3

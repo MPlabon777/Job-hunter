@@ -86,8 +86,8 @@ def run(shots: Path | None) -> None:
         expect(page.get_by_role("heading", name="Your approval is needed")).to_have_count(0)
 
         page.get_by_role("link", name="Agent activity").click()
-        expect(page.get_by_role("cell", name="Cover letter")).to_be_visible()
-        page.get_by_role("cell", name="Filtering").first.click()
+        expect(page.locator(".table-click").get_by_role("cell", name="Cover letter").first).to_be_visible()
+        page.locator(".table-click").get_by_role("cell", name="Filtering").first.click()
         expect(page.get_by_text("Scored", exact=False).first).to_be_visible()
         shot(page, shots, "activity")
 
@@ -132,13 +132,44 @@ def run(shots: Path | None) -> None:
         shot(page, shots, "submitted")
         page.get_by_role("link", name="Automation", exact=True).click()
         expect(page.get_by_role("heading", name="Automation")).to_be_visible()
+        page.get_by_label("Prepare applications for new top matches automatically").check()
+        page.get_by_role("button", name="Save").click()
+        expect(page.get_by_text("Saved", exact=True)).to_be_visible()
 
         page.reload()  # session survives a reload through the refresh cookie
         expect(page.get_by_role("heading", name="Automation")).to_be_visible()
+        expect(page.get_by_label(
+            "Prepare applications for new top matches automatically")).to_be_checked()
+
+        page.get_by_role("link", name="Agent activity").click()
+        expect(page.get_by_text("System health")).to_be_visible()
+        expect(page.get_by_text("Database: ok")).to_be_visible()
+
+        page.get_by_role("link", name="Profile & resume").click()
+        with page.expect_download() as dl:
+            page.get_by_role("button", name="Download my data").click()
+        assert dl.value.suggested_filename == "job-hunter-export.json"
+        shot(page, shots, "profile-account")
+
         page.get_by_role("button", name="Sign out").click()
         expect(page.get_by_role("heading", name="Sign in")).to_be_visible()
         page.goto(f"{BASE}/jobs")
         expect(page.get_by_role("heading", name="Sign in")).to_be_visible()
+
+        # Sign back in and delete the account.
+        page.get_by_label("Email").fill(email)
+        page.get_by_label("Password").fill("correct horse battery staple")
+        page.get_by_role("button", name="Sign in").click()
+        page.get_by_role("link", name="Profile & resume").click()
+        page.get_by_role("button", name="Delete account…").click()
+        page.get_by_label("Password", exact=True).fill("correct horse battery staple")
+        page.get_by_label("Type DELETE to confirm").fill("DELETE")
+        page.get_by_role("button", name="Delete my account").click()
+        expect(page.get_by_role("heading", name="Sign in")).to_be_visible()
+        page.get_by_label("Email").fill(email)
+        page.get_by_label("Password").fill("correct horse battery staple")
+        page.get_by_role("button", name="Sign in").click()
+        expect(page.get_by_text("Invalid email or password")).to_be_visible()
         browser.close()
     print("dashboard smoke test passed")
 

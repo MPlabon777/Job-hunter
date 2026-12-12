@@ -140,6 +140,12 @@ class UserPreferences(TimestampMixin, Base):
     daily_application_limit: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
     total_application_limit: Mapped[int | None] = mapped_column(Integer)
     automation_paused: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Scheduled runs prepare applications for new top matches (assisted/autonomous only).
+    auto_prepare_applications: Mapped[bool] = mapped_column(Boolean, default=False,
+                                                            nullable=False)
+    # Autonomous mode only: approve generated documents without asking. Off by default.
+    auto_approve_documents: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    max_auto_prepare_per_run: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
     score_weights: Mapped[dict[str, float]] = mapped_column(
         JSONB, default=lambda: dict(DEFAULT_SCORE_WEIGHTS), nullable=False
     )

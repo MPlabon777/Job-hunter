@@ -5,6 +5,7 @@ from fastapi import APIRouter, Cookie, Request, Response, status
 from app.api.deps import CurrentUser, SessionDep, client_ip
 from app.core.config import get_settings
 from app.core.errors import AuthError
+from app.core.ratelimit import TooManyAttempts, get_login_limiter
 from app.db.session import set_session_user
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse, UserOut
 from app.services import audit
@@ -39,13 +40,21 @@ async def register(body: RegisterRequest, request: Request, session: SessionDep)
 async def login(
     body: LoginRequest, request: Request, response: Response, session: SessionDep
 ) -> TokenResponse:
+    ip = client_ip(request)
+    limiter = get_login_limiter()
     try:
-        user = await auth_service.authenticate(
-            session, body.email, body.password, client_ip(request)
-        )
+        await limiter.check(body.email, ip)
+    except TooManyAttempts:
+        await audit.record(session, action="auth.login_throttled", user_id=None, ip=ip)
+        await session.commit()
+        raise
+    try:
+        user = await auth_service.authenticate(session, body.email, body.password, ip)
     except AuthError:
         await session.commit()  # keep the failed-login audit record
+        await limiter.failed(body.email, ip)
         raise
+    await limiter.succeeded(body.email, ip)
     access, ttl, raw, _ = await auth_service.issue_tokens(session, user.id)
     await session.commit()
     _set_refresh_cookie(response, raw)

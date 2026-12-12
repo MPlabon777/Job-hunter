@@ -68,6 +68,22 @@ class Settings(BaseSettings):
     browser_timeout_seconds: float = 20.0
     submit_timeout_seconds: float = 30.0
 
+    # Email notifications (optional). Without SMTP_HOST, notifications stay in the app.
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    smtp_from: str = "Job-Hunter <no-reply@localhost>"
+    smtp_starttls: bool = True
+    app_base_url: str = "http://localhost:3000"  # links in emails
+
+    # Background work and recovery
+    recovery_interval_minutes: int = 5
+    worker_heartbeat_seconds: int = 60
+    login_max_failures: int = 5
+    login_window_minutes: int = 15
+    rate_limit_backend: Literal["redis", "memory"] = "redis"
+
     max_upload_bytes: int = 10 * 1024 * 1024
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
 

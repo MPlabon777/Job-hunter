@@ -346,3 +346,137 @@ async def test_other_users_cannot_submit(client: httpx.AsyncClient, ats_url: str
                                  headers=other["headers"], json={"approved": True})
         assert r.status_code == 404, path
     assert mock_ats.SUBMISSIONS == []
+
+
+# --- Phase 7: automatic approval policy and recovery ---------------------------------------
+
+def _apply_deps() -> Any:
+    from app.agents.application.agent import ApplyDeps
+    from app.services.storage import get_storage
+
+    return ApplyDeps(sessionmaker=get_sessionmaker(), storage=get_storage())
+
+
+def _as_user(conn: Any, user_id: str) -> None:
+    conn.execute("SELECT set_config('app.user_id', %s, false)", (str(user_id),))
+
+
+async def test_autonomous_auto_approval_runs_end_to_end(client: httpx.AsyncClient,
+                                                        ats_url: str, owner_conn: Any) -> None:
+    auth = await _user_with_job(client, ats_url, "nw-10", mode="autonomous")
+    h = auth["headers"]
+    r = await client.put("/api/v1/automation", headers=h, json={
+        "auto_approve_documents": True, "current_password": "correct horse battery"})
+    assert r.status_code == 200 and r.json()["auto_approve_documents"] is True
+    r = await client.post(f"/api/v1/jobs/{auth['job']['id']}/applications", headers=h,
+                          json={"use_llm": False})
+    out = r.json()
+    assert out["status"] == "completed", out
+    assert out["steps"][-4:] == ["cover_letter", "document_approval", "fill_preview", "submit"]
+    assert out["application"]["status"] == "applied"
+    assert len(mock_ats.SUBMISSIONS) == 1
+    _as_user(owner_conn, auth["user_id"])
+    actors = {row[0] for row in owner_conn.execute(
+        "SELECT actor FROM application_events WHERE to_status = 'ready_to_submit' "
+        "AND application_id = %s", (out["application"]["id"],))}
+    assert actors == {"auto_policy"}
+    notes = (await client.get("/api/v1/notifications", headers=h)).json()
+    assert not any(n["type"] == "approval_needed" for n in notes)  # nothing to ask
+
+
+async def test_paused_autonomous_auto_approval_still_asks(client: httpx.AsyncClient,
+                                                          ats_url: str) -> None:
+    auth = await _user_with_job(client, ats_url, "nw-11", mode="autonomous")
+    h = auth["headers"]
+    await client.put("/api/v1/automation", headers=h, json={
+        "auto_approve_documents": True, "current_password": "correct horse battery"})
+    await client.post("/api/v1/automation/pause", headers=h)
+    r = await client.post(f"/api/v1/jobs/{auth['job']['id']}/applications", headers=h,
+                          json={"use_llm": False})
+    assert r.json()["status"] == "halted"  # paused: nothing runs at all
+    assert mock_ats.SUBMISSIONS == []
+
+
+async def test_sweep_resolves_crashed_submission_after_grace(
+    client: httpx.AsyncClient, ats_url: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import timedelta
+
+    from app.agents.application import agent as application_agent
+    from app.agents.tracking import agent as tracking
+
+    async def boom(self: MockATSAdapter, page: Page) -> None:
+        raise RuntimeError("browser crashed")
+
+    monkeypatch.setattr(MockATSAdapter, "submit", boom)
+    auth = await _user_with_job(client, ats_url, "nw-12", mode="autonomous")
+    out = await _to_documents_approved(client, auth)
+    app_id = out["application"]["id"]
+    assert out["application"]["status"] == "submission_uncertain"
+    uid = uuid.UUID(auth["user_id"])
+
+    report = await tracking.sweep(_apply_deps(), uid)
+    assert report.verified == {}  # inside the grace period nothing is decided
+    monkeypatch.setattr(application_agent, "UNCERTAIN_GRACE", timedelta(0))
+    report = await tracking.sweep(_apply_deps(), uid)
+    # The ATS has no record and the grace period passed: safe to offer submission again.
+    assert report.verified == {app_id: "ready_to_submit"}
+    assert mock_ats.SUBMISSIONS == []
+
+
+async def test_sweep_marks_interrupted_submission_uncertain_and_confirms_it(
+    client: httpx.AsyncClient, ats_url: str, owner_conn: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import timedelta
+
+    from app.agents.application import agent as application_agent
+    from app.agents.tracking import agent as tracking
+
+    auth = await _user_with_job(client, ats_url, "nw-13", mode="autonomous")
+    out = await _to_documents_approved(client, auth)
+    app_id = out["application"]["id"]
+    assert out["application"]["status"] == "applied"
+    # Simulate a worker that died right after clicking submit: the ATS has the application,
+    # but our record is stuck in SUBMITTING with an expired lock.
+    _as_user(owner_conn, auth["user_id"])
+    owner_conn.execute(
+        "UPDATE applications SET status = 'submitting', submitted_at = NULL, "
+        "updated_at = now() - interval '1 hour', locked_by = 'orchestrator:dead', "
+        "locked_until = now() - interval '5 minutes' WHERE id = %s", (app_id,))
+    uid = uuid.UUID(auth["user_id"])
+    report = await tracking.sweep(_apply_deps(), uid)
+    assert [str(a) for a in report.stale_submissions] == [app_id]
+    h = auth["headers"]
+    app = (await client.get(f"/api/v1/applications/{app_id}", headers=h)).json()
+    assert app["status"] == "submission_uncertain"  # never assumed "not submitted"
+    again = (await client.post(f"/api/v1/applications/{app_id}/submission", headers=h)).json()
+    assert again["status"] == "halted"  # no resubmission while uncertain
+
+    monkeypatch.setattr(application_agent, "UNCERTAIN_GRACE", timedelta(0))
+    report = await tracking.sweep(_apply_deps(), uid)
+    assert report.verified == {app_id: "applied"}  # the ATS confirmed it
+    assert len(mock_ats.SUBMISSIONS) == 1
+
+
+async def test_expired_submission_approval_cannot_be_used(client: httpx.AsyncClient,
+                                                          ats_url: str) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from app.agents.tracking import agent as tracking
+
+    auth = await _user_with_job(client, ats_url, "nw-14")
+    h = auth["headers"]
+    out = await _to_documents_approved(client, auth)
+    app_id = out["application"]["id"]
+    assert out["application"]["status"] == "pending_approval"
+    later = datetime.now(UTC) + timedelta(hours=73)
+    report = await tracking.sweep(_apply_deps(), uuid.UUID(auth["user_id"]), now=later)
+    assert report.expired_approvals == 1
+    assert [str(a) for a in report.reopened_for_submission] == [app_id]
+    r = await client.post(f"/api/v1/applications/{app_id}/submission/decision", headers=h,
+                          json={"approved": True})
+    assert r.json()["status"] == "halted"
+    assert mock_ats.SUBMISSIONS == []
+    app = (await client.get(f"/api/v1/applications/{app_id}", headers=h)).json()
+    assert app["status"] == "ready_to_submit"

@@ -22,6 +22,9 @@ export default function AutomationPage() {
   const [daily, setDaily] = useState(5);
   const [total, setTotal] = useState<string>("");
   const [password, setPassword] = useState("");
+  const [autoPrepare, setAutoPrepare] = useState(false);
+  const [autoApprove, setAutoApprove] = useState(false);
+  const [perRun, setPerRun] = useState(3);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
@@ -29,6 +32,9 @@ export default function AutomationPage() {
     setMode(state.data.automation_mode);
     setDaily(state.data.daily_application_limit);
     setTotal(state.data.total_application_limit?.toString() ?? "");
+    setAutoPrepare(state.data.auto_prepare_applications);
+    setAutoApprove(state.data.auto_approve_documents);
+    setPerRun(state.data.max_auto_prepare_per_run);
   }, [state.data]);
 
   useEffect(() => {
@@ -40,13 +46,17 @@ export default function AutomationPage() {
   if (state.error) return <ErrorBox error={state.error} />;
   if (!state.data) return <Loading />;
   const s = state.data;
-  const needsPassword = mode === "autonomous" && s.automation_mode !== "autonomous";
+  const approveOn = mode === "autonomous" && autoApprove;
+  const needsPassword = (mode === "autonomous" && s.automation_mode !== "autonomous")
+    || (approveOn && !s.auto_approve_documents);
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     const body: Record<string, unknown> = { automation_mode: mode, daily_application_limit: daily,
-      total_application_limit: total === "" ? null : Number(total) };
-    if (mode === "autonomous") body.current_password = password;
+      total_application_limit: total === "" ? null : Number(total),
+      auto_prepare_applications: mode !== "research_only" && autoPrepare,
+      auto_approve_documents: approveOn, max_auto_prepare_per_run: perRun };
+    if (needsPassword) body.current_password = password;
     const r = await action.run(() => api<AutomationState>("/automation", { method: "PUT", body }));
     if (r) { state.setData(r); window.dispatchEvent(new Event("automation-changed")); setPassword(""); setSaved(true); setTimeout(() => setSaved(false), 2500); }
   };
@@ -79,6 +89,22 @@ export default function AutomationPage() {
           <div className="form-grid">
             <label>Daily application limit<input type="number" min={0} max={100} value={daily} onChange={(e) => setDaily(Number(e.target.value))} /></label>
             <label>Total application limit (blank for none)<input type="number" min={0} max={10000} value={total} onChange={(e) => setTotal(e.target.value)} /></label>
+          </div>
+          <h3 className="h3">Scheduled runs</h3>
+          <div className="form-grid">
+            <label className="check-block">
+              <input type="checkbox" checked={mode !== "research_only" && autoPrepare} disabled={mode === "research_only"}
+                onChange={(e) => setAutoPrepare(e.target.checked)} />
+              Prepare applications for new top matches automatically
+              <span className="small muted">After each scheduled search, tailor a resume and cover letter for the best new jobs at or above your minimum score. Off in research-only mode.</span>
+            </label>
+            <label>Most applications to prepare per run<input type="number" min={0} max={20} value={perRun} disabled={mode === "research_only" || !autoPrepare} onChange={(e) => setPerRun(Number(e.target.value))} /></label>
+            <label className="check-block">
+              <input type="checkbox" checked={approveOn} disabled={mode !== "autonomous"}
+                onChange={(e) => setAutoApprove(e.target.checked)} />
+              Approve generated documents without asking (autonomous mode only)
+              <span className="small muted">Documents only ever use your verified facts. With this off, every resume and cover letter waits for your approval. Needs your password to turn on.</span>
+            </label>
             {needsPassword && <label>Confirm with your password<input type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>}
           </div>
           <ErrorBox error={action.error} />
