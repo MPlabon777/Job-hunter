@@ -5,7 +5,7 @@ coordinates search, filtering, research, resume, cover letter, application, trac
 notification agents. The user stays in control: live submission is off by default, and
 every submission needs the user's authorization.
 
-See [docs/architecture.md](docs/architecture.md) and [docs/phase-reports](docs/phase-reports).
+See [docs/architecture.md](docs/architecture.md), [docs/deployment.md](docs/deployment.md) and [docs/phase-reports](docs/phase-reports).
 
 ## Run it (Docker)
 
