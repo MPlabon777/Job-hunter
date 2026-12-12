@@ -4,7 +4,16 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
-from app.api.v1 import applications, auth, documents, jobs, preferences, profile, resumes
+from app.api.v1 import (
+    applications,
+    auth,
+    documents,
+    jobs,
+    notifications,
+    preferences,
+    profile,
+    resumes,
+)
 from app.core.config import get_settings
 from app.core.errors import install_error_handlers
 from app.core.logging import configure_logging
@@ -30,7 +39,8 @@ def create_app() -> FastAPI:
     install_error_handlers(app)
 
     v1 = APIRouter(prefix="/api/v1")
-    for module in (auth, profile, preferences, resumes, jobs, documents, applications):
+    for module in (auth, profile, preferences, resumes, jobs, documents, applications,
+                   notifications):
         v1.include_router(module.router)
     app.include_router(v1)
 

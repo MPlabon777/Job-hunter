@@ -32,7 +32,7 @@ async def test_search_scores_new_jobs_and_explains(client: httpx.AsyncClient) ->
                                       "location", "industry"}
     assert match["explanation"], "a score must come with its reasons"
     # Equivalence: Playwright/Selenium evidence satisfies "Test Automation".
-    assert "Test Automation" not in match["explanation"].get("not_evidenced", [])
+    assert "Test Automation" not in match["explanation"]["not_evidenced_in_profile"]
     by_score = (await client.get("/api/v1/jobs?sort=score", headers=h)).json()
     scores = [j["match_score"] if j["match_score"] is not None else -1 for j in by_score]
     assert scores == sorted(scores, reverse=True)

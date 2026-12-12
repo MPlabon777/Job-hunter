@@ -36,8 +36,10 @@ from app.db.enums import ApplicationStatus, ApprovalStatus, AutomationMode, Docu
 from app.db.models import (
     Application,
     ApprovalRequest,
+    Company,
     CoverLetter,
     JobMatch,
+    JobPosting,
     ResumeVersion,
     UserPreferences,
 )
@@ -45,6 +47,7 @@ from app.db.session import set_session_user
 from app.llm.provider import LLMProvider
 from app.services import applications as apps
 from app.services.audit import record as audit
+from app.services.notifications import notify
 from app.services.storage import Storage
 
 log = get_logger(__name__)
@@ -204,6 +207,13 @@ async def cover_letter(state: PipelineState, config: RunnableConfig) -> dict[str
             .hexdigest(),
             status=ApprovalStatus.PENDING)
         session.add(approval)
+        job = await session.get(JobPosting, app.job_posting_id)
+        company = await session.get(Company, job.company_id) if job and job.company_id else None
+        notify(session, user_id, "approval_needed",
+               f"Review documents: {job.title if job else 'job'}"
+               + (f" at {company.name}" if company else ""),
+               "A tailored resume and cover letter are ready for your approval.",
+               f"/applications/{app.id}")
         return {"cover_letter_id": str(out.cover_letter_id),
                 "approval_request_id": str(approval.id), "steps": ["cover_letter"]}
 

@@ -11,6 +11,7 @@ thread IDs taken from RLS-protected application rows.
 """
 
 import asyncio
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import lru_cache
@@ -48,8 +49,10 @@ async def checkpointer() -> AsyncIterator[BaseCheckpointSaver]:  # type: ignore[
 async def setup(url: str | None = None) -> None:
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
-    settings = get_settings()
-    target = _psycopg_url(url or settings.migration_database_url or settings.database_url)
+    # Read the owner URL straight from the environment so the migrate step does not need
+    # the application's secrets.
+    target = _psycopg_url(url or os.environ.get("MIGRATION_DATABASE_URL")
+                          or get_settings().migration_database_url)
     async with AsyncPostgresSaver.from_conn_string(target) as saver:
         await saver.setup()
 
