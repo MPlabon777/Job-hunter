@@ -1,6 +1,7 @@
 """Central Orchestrator: the LangGraph workflow that drives one application.
 
     guard -> filter -> research -> resume -> cover_letter -> document_approval (interrupt)
+          -> fill_preview -> submission_approval (interrupt, assisted) -> submit
 
 * Agents never call each other. Each node calls one agent with a typed input, stores the
   typed output's IDs in the graph state, and the graph decides what runs next.
@@ -26,10 +27,12 @@ from langgraph.types import Command, RunnableConfig, interrupt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.agents.application import agent as application_agent
 from app.agents.cover_letter import agent as cover_letter_agent
 from app.agents.filtering import agent as filtering_agent
 from app.agents.research import agent as research_agent
 from app.agents.resume import agent as resume_agent
+from app.automation.browser import BrowserFactory, chromium_page
 from app.core.ids import uuid7
 from app.core.logging import get_logger
 from app.db.enums import ApplicationStatus, ApprovalStatus, AutomationMode, DocumentStatus
@@ -68,6 +71,10 @@ class PipelineState(TypedDict, total=False):
     approval_request_id: str | None
     outcome: str | None
     halt_reason: str | None
+    entry: str  # "prepare" (full pipeline) or "submission" (fill, approve, submit)
+    preview_hash: str | None
+    submission_approval_id: str | None
+    apply_outcome: str | None
     steps: Annotated[list[str], operator.add]
 
 
@@ -76,6 +83,11 @@ class PipelineDeps:
     sessionmaker: async_sessionmaker[AsyncSession]
     llm: LLMProvider
     storage: Storage
+    browser: BrowserFactory = chromium_page
+
+    def apply_deps(self) -> application_agent.ApplyDeps:
+        return application_agent.ApplyDeps(sessionmaker=self.sessionmaker,
+                                           storage=self.storage, browser=self.browser)
 
 
 def _deps(config: RunnableConfig) -> PipelineDeps:
@@ -265,6 +277,80 @@ async def document_approval(state: PipelineState, config: RunnableConfig) -> dic
         return {"outcome": outcome, "steps": ["document_approval"]}
 
 
+async def fill_preview(state: PipelineState, config: RunnableConfig) -> dict[str, Any]:
+    """Application agent, preview mode: open the official form, fill it, stop before submit."""
+    deps = _deps(config)
+    out = await application_agent.run(deps.apply_deps(), application_agent.ApplyInput(
+        user_id=uuid.UUID(state["user_id"]), application_id=uuid.UUID(state["application_id"]),
+        mode="preview"))
+    update: dict[str, Any] = {"apply_outcome": out.outcome, "steps": ["fill_preview"]}
+    if out.outcome == "preview_ready":
+        update["preview_hash"] = out.preview_hash
+        update["submission_approval_id"] = str(out.approval_request_id)
+    else:
+        update["halt_reason"] = out.detail
+    return update
+
+
+async def submission_approval(state: PipelineState, config: RunnableConfig) -> dict[str, Any]:
+    decision = interrupt({"kind": "submission", "application_id": state["application_id"],
+                          "preview_hash": state.get("preview_hash")})
+    approved = bool(decision.get("approved"))
+    async with _UserSession(_deps(config), state["user_id"]) as session:
+        user_id = uuid.UUID(state["user_id"])
+        approval = await session.get(ApprovalRequest,
+                                     uuid.UUID(state["submission_approval_id"]))  # type: ignore[arg-type]
+        app = await _application(session, state)
+        if approval is None or approval.status != ApprovalStatus.PENDING:
+            return {"halt_reason": "This submission preview is no longer current",
+                    "steps": ["submission_approval"]}
+        approval.status = ApprovalStatus.APPROVED if approved else ApprovalStatus.REJECTED
+        approval.decided_at = datetime.now(UTC)
+        await apps.transition(session, app, ApplicationStatus.READY_TO_SUBMIT, "user", {
+            "decision": "approved" if approved else "rejected", "kind": "submission",
+            "preview_hash": approval.snapshot_hash, "reason": decision.get("reason")})
+        await audit(session, user_id=user_id, actor="user",
+                    action="submission.approved" if approved else "submission.rejected",
+                    target_type="application", target_id=str(app.id),
+                    details={"preview_hash": approval.snapshot_hash})
+        if not approved:
+            return {"halt_reason": "You declined this submission",
+                    "outcome": "submission_rejected", "steps": ["submission_approval"]}
+        return {"preview_hash": approval.snapshot_hash, "steps": ["submission_approval"]}
+
+
+async def submit(state: PipelineState, config: RunnableConfig) -> dict[str, Any]:
+    deps = _deps(config)
+    out = await application_agent.run(deps.apply_deps(), application_agent.ApplyInput(
+        user_id=uuid.UUID(state["user_id"]), application_id=uuid.UUID(state["application_id"]),
+        mode="submit", expected_hash=state.get("preview_hash")))
+    update: dict[str, Any] = {"apply_outcome": out.outcome, "steps": ["submit"]}
+    if out.outcome == "applied":
+        update["outcome"] = "applied"
+    else:
+        update["halt_reason"] = out.detail
+    return update
+
+
+def _after_guard(state: PipelineState) -> str:
+    if state.get("halt_reason"):
+        return END
+    return "fill_preview" if state.get("entry") == "submission" else "filter"
+
+
+def _after_documents(state: PipelineState) -> str:
+    return "fill_preview" if state.get("outcome") == "ready_to_submit" else END
+
+
+async def _route_preview(state: PipelineState, config: RunnableConfig) -> str:
+    if state.get("halt_reason"):
+        return END
+    async with _UserSession(_deps(config), state["user_id"]) as session:
+        prefs = await session.get(UserPreferences, uuid.UUID(state["user_id"]))
+        autonomous = bool(prefs and prefs.automation_mode == AutomationMode.AUTONOMOUS)
+    return "submit" if autonomous else "submission_approval"
+
+
 def _next(after: str) -> Any:
     def route(state: PipelineState) -> str:
         return END if state.get("halt_reason") else after
@@ -279,19 +365,26 @@ def build_graph(checkpointer: BaseCheckpointSaver | None) -> Any:  # type: ignor
     g.add_node("resume", resume)
     g.add_node("cover_letter", cover_letter)
     g.add_node("document_approval", document_approval)
+    g.add_node("fill_preview", fill_preview)
+    g.add_node("submission_approval", submission_approval)
+    g.add_node("submit", submit)
     g.add_edge(START, "guard")
-    g.add_conditional_edges("guard", _next("filter"))
+    g.add_conditional_edges("guard", _after_guard)
     g.add_conditional_edges("filter", _next("research"))
     g.add_conditional_edges("research", _next("resume"))
     g.add_conditional_edges("resume", _next("cover_letter"))
     g.add_conditional_edges("cover_letter", _next("document_approval"))
-    g.add_edge("document_approval", END)
+    g.add_conditional_edges("document_approval", _after_documents)
+    g.add_conditional_edges("fill_preview", _route_preview)
+    g.add_conditional_edges("submission_approval", _next("submit"))
+    g.add_edge("submit", END)
     return g.compile(checkpointer=checkpointer)
 
 
 # --- public API ----------------------------------------------------------------------------
 
-PipelineStatus = Literal["halted", "awaiting_document_approval", "completed", "busy"]
+PipelineStatus = Literal["halted", "awaiting_document_approval",
+                         "awaiting_submission_approval", "completed", "busy"]
 
 
 class PipelineResult(TypedDict):
@@ -333,6 +426,8 @@ async def _run(
     values = dict(snapshot.values)
     if snapshot.next and "document_approval" in snapshot.next:
         status: PipelineStatus = "awaiting_document_approval"
+    elif snapshot.next and "submission_approval" in snapshot.next:
+        status = "awaiting_submission_approval"
     elif values.get("halt_reason"):
         status = "halted"
     else:
@@ -358,23 +453,57 @@ async def start(
         app_id = app.id
     state: PipelineState = {"user_id": str(user_id), "job_id": str(job_id),
                             "application_id": str(app_id), "use_llm": use_llm, "force": force,
-                            "halt_reason": None, "outcome": None, "steps": []}
+                            "halt_reason": None, "outcome": None, "entry": "prepare",
+                            "steps": []}
     return await _run(deps, saver, app_id, user_id, state, reset=True)
+
+
+async def start_submission(
+    deps: PipelineDeps, saver: BaseCheckpointSaver, user_id: uuid.UUID,  # type: ignore[type-arg]
+    application_id: uuid.UUID,
+) -> PipelineResult:
+    """Fill the employer form for an application whose documents are approved, then either
+    wait for submission approval (assisted) or submit (autonomous)."""
+    async with _UserSession(deps, str(user_id)) as session:
+        app = await apps.get(session, user_id, application_id)
+        if app.status != ApplicationStatus.READY_TO_SUBMIT:
+            return {"application_id": str(app.id), "status": "halted",
+                    "state": {"halt_reason": f"Application is {app.status}, not ready to "
+                                             "submit"}}
+        job_id = app.job_posting_id
+    state: PipelineState = {"user_id": str(user_id), "job_id": str(job_id),
+                            "application_id": str(application_id), "halt_reason": None,
+                            "outcome": None, "entry": "submission", "steps": []}
+    return await _run(deps, saver, application_id, user_id, state, reset=True)
+
+
+async def _resume(
+    deps: PipelineDeps, saver: BaseCheckpointSaver, user_id: uuid.UUID,  # type: ignore[type-arg]
+    application_id: uuid.UUID, node: str, decision: dict[str, Any],
+) -> PipelineResult:
+    graph = build_graph(saver)
+    config: RunnableConfig = {"configurable": {"thread_id": thread_id(application_id),
+                                               "deps": deps}}
+    snapshot = await graph.aget_state(config)
+    what = "document" if node == "document_approval" else "submission"
+    if (not snapshot.next or node not in snapshot.next
+            or snapshot.values.get("user_id") != str(user_id)):
+        return {"application_id": str(application_id), "status": "halted",
+                "state": {"halt_reason": f"No {what} approval is pending for this application"}}
+    return await _run(deps, saver, application_id, user_id, Command(resume=decision))
 
 
 async def decide_documents(
     deps: PipelineDeps, saver: BaseCheckpointSaver, user_id: uuid.UUID,  # type: ignore[type-arg]
     application_id: uuid.UUID, *, approved: bool, reason: str | None = None,
 ) -> PipelineResult:
-    graph = build_graph(saver)
-    config: RunnableConfig = {"configurable": {"thread_id": thread_id(application_id),
-                                               "deps": deps}}
-    snapshot = await graph.aget_state(config)
-    if not snapshot.next or "document_approval" not in snapshot.next:
-        return {"application_id": str(application_id), "status": "halted",
-                "state": {"halt_reason": "No document approval is pending for this application"}}
-    if snapshot.values.get("user_id") != str(user_id):
-        return {"application_id": str(application_id), "status": "halted",
-                "state": {"halt_reason": "No document approval is pending for this application"}}
-    return await _run(deps, saver, application_id, user_id,
-                      Command(resume={"approved": approved, "reason": reason}))
+    return await _resume(deps, saver, user_id, application_id, "document_approval",
+                         {"approved": approved, "reason": reason})
+
+
+async def decide_submission(
+    deps: PipelineDeps, saver: BaseCheckpointSaver, user_id: uuid.UUID,  # type: ignore[type-arg]
+    application_id: uuid.UUID, *, approved: bool, reason: str | None = None,
+) -> PipelineResult:
+    return await _resume(deps, saver, user_id, application_id, "submission_approval",
+                         {"approved": approved, "reason": reason})

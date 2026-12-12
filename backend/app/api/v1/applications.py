@@ -2,12 +2,14 @@
 
 import uuid
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Response, status
 from sqlalchemy import select
 
+from app.agents.application import agent as application_agent
 from app.agents.orchestrator import graph as orchestrator
 from app.agents.orchestrator.checkpoint import checkpointer
 from app.api.deps import (
+    BrowserDep,
     CurrentUser,
     LLMDep,
     PipelineSessionmakerDep,
@@ -21,6 +23,7 @@ from app.db.models import (
     AgentLog,
     AgentRun,
     Application,
+    ApplicationAnswer,
     ApprovalRequest,
     Company,
     JobPosting,
@@ -29,6 +32,7 @@ from app.schemas.agents import (
     AgentLogOut,
     AgentRunDetail,
     AgentRunOut,
+    AnswerOut,
     ApplicationDetail,
     ApplicationEventOut,
     ApplicationOut,
@@ -120,11 +124,11 @@ async def get_application(app_id: uuid.UUID, user: CurrentUser,
 @router.post("/applications/{app_id}/documents/decision", response_model=PipelineOut)
 async def decide_application_documents(
     app_id: uuid.UUID, body: DocumentDecision, user: CurrentUser, session: SessionDep,
-    llm: LLMDep, storage: StorageDep, sessionmaker: PipelineSessionmakerDep,
+    llm: LLMDep, storage: StorageDep, sessionmaker: PipelineSessionmakerDep, browser: BrowserDep,
 ) -> PipelineOut:
     await apps.get(session, user.id, app_id)
     await session.commit()
-    deps = orchestrator.PipelineDeps(sessionmaker=sessionmaker, llm=llm, storage=storage)
+    deps = _deps(sessionmaker, llm, storage, browser)
     async with checkpointer() as saver:
         result = await orchestrator.decide_documents(deps, saver, user.id, app_id,
                                                      approved=body.approved,
@@ -158,6 +162,111 @@ async def update_status(app_id: uuid.UUID, body: StatusUpdate, user: CurrentUser
     await session.commit()
     await session.refresh(app)
     return await _app_out(session, app)
+
+
+# ---- submission (application agent) ------------------------------------------------------
+
+def _deps(sessionmaker: PipelineSessionmakerDep, llm: LLMDep, storage: StorageDep,
+          browser: BrowserDep) -> orchestrator.PipelineDeps:
+    return orchestrator.PipelineDeps(sessionmaker=sessionmaker, llm=llm, storage=storage,
+                                     browser=browser)
+
+
+@router.post("/applications/{app_id}/submission", response_model=PipelineOut)
+async def prepare_submission(
+    app_id: uuid.UUID, user: CurrentUser, session: SessionDep, llm: LLMDep,
+    storage: StorageDep, sessionmaker: PipelineSessionmakerDep, browser: BrowserDep,
+) -> PipelineOut:
+    """Open the employer's form, fill it from verified data and show a preview. Assisted mode
+    then waits for approval; autonomous mode submits within the user's limits."""
+    await apps.get(session, user.id, app_id)
+    await session.commit()
+    async with checkpointer() as saver:
+        deps = _deps(sessionmaker, llm, storage, browser)
+        result = await orchestrator.start_submission(deps, saver, user.id, app_id)
+    if result["status"] == "busy":
+        raise ConflictError("This application is being processed; try again shortly")
+    return await _pipeline_out(session, user.id, result)
+
+
+@router.post("/applications/{app_id}/submission/decision", response_model=PipelineOut)
+async def decide_submission(
+    app_id: uuid.UUID, body: DocumentDecision, user: CurrentUser, session: SessionDep,
+    llm: LLMDep, storage: StorageDep, sessionmaker: PipelineSessionmakerDep, browser: BrowserDep,
+) -> PipelineOut:
+    await apps.get(session, user.id, app_id)
+    await session.commit()
+    async with checkpointer() as saver:
+        deps = _deps(sessionmaker, llm, storage, browser)
+        result = await orchestrator.decide_submission(deps, saver, user.id, app_id,
+                                                      approved=body.approved, reason=body.reason)
+    if result["status"] == "busy":
+        raise ConflictError("This application is being processed; try again shortly")
+    if result["status"] == "halted" and result["state"].get("halt_reason", "").startswith("No "):
+        raise ConflictError(result["state"]["halt_reason"])
+    return await _pipeline_out(session, user.id, result)
+
+
+@router.post("/applications/{app_id}/verify-submission", response_model=ApplicationOut)
+async def verify_submission(
+    app_id: uuid.UUID, user: CurrentUser, session: SessionDep, storage: StorageDep,
+    sessionmaker: PipelineSessionmakerDep,
+) -> ApplicationOut:
+    """Ask the ATS whether an unconfirmed submission exists (where the ATS allows it)."""
+    app = await apps.get(session, user.id, app_id)
+    owner = f"verify:{user.id}"
+    if not await apps.acquire_lock(session, app.id, owner):
+        raise ConflictError("This application is being processed; try again shortly")
+    await session.commit()
+    try:
+        await application_agent.verify_submission(
+            application_agent.ApplyDeps(sessionmaker=sessionmaker, storage=storage),
+            user.id, app_id)
+    finally:
+        await apps.release_lock(session, app.id, owner)
+        await session.commit()
+    await session.refresh(app)
+    return await _app_out(session, app)
+
+
+@router.post("/applications/{app_id}/not-submitted", response_model=ApplicationOut)
+async def confirm_not_submitted(app_id: uuid.UUID, user: CurrentUser,
+                                session: SessionDep) -> ApplicationOut:
+    """The user checked with the employer and the uncertain submission did not go through."""
+    app = await apps.get(session, user.id, app_id)
+    if app.status != ApplicationStatus.SUBMISSION_UNCERTAIN:
+        raise ConflictError("Only an unconfirmed submission can be marked as not submitted")
+    await apps.transition(session, app, ApplicationStatus.READY_TO_SUBMIT, "user",
+                          {"reason": "user confirmed the submission did not go through"})
+    await audit.record(session, user_id=user.id, action="application.not_submitted",
+                       target_type="application", target_id=app.id)
+    await session.commit()
+    await session.refresh(app)
+    return await _app_out(session, app)
+
+
+@router.get("/applications/{app_id}/answers", response_model=list[AnswerOut])
+async def list_answers(app_id: uuid.UUID, user: CurrentUser,
+                       session: SessionDep) -> list[AnswerOut]:
+    await apps.get(session, user.id, app_id)
+    rows = await session.scalars(select(ApplicationAnswer).where(
+        ApplicationAnswer.application_id == app_id).order_by(ApplicationAnswer.created_at))
+    return [AnswerOut.model_validate(r) for r in rows]
+
+
+@router.get("/applications/{app_id}/preview.png")
+async def preview_image(app_id: uuid.UUID, user: CurrentUser, session: SessionDep,
+                        storage: StorageDep) -> Response:
+    await apps.get(session, user.id, app_id)
+    approval = await session.scalar(
+        select(ApprovalRequest).where(ApprovalRequest.application_id == app_id,
+                                      ApprovalRequest.kind == "submission")
+        .order_by(ApprovalRequest.created_at.desc()))
+    key = approval.payload_snapshot.get("screenshot_key") if approval else None
+    if not key:
+        raise NotFoundError("No form preview yet")
+    return Response(content=await storage.get(key), media_type="image/png",
+                    headers={"Cache-Control": "no-store"})
 
 
 # ---- agent activity -----------------------------------------------------------------------

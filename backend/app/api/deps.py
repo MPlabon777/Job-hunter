@@ -8,6 +8,7 @@ from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.automation.browser import BrowserFactory, chromium_page
 from app.core.errors import AuthError
 from app.core.security import decode_access_token
 from app.db.models import User
@@ -57,3 +58,10 @@ LLMDep = Annotated[LLMProvider, Depends(get_llm_provider)]
 PipelineSessionmakerDep = Annotated[
     async_sessionmaker[AsyncSession], Depends(get_pipeline_sessionmaker)
 ]
+
+
+def get_browser_factory() -> BrowserFactory:
+    return chromium_page
+
+
+BrowserDep = Annotated[BrowserFactory, Depends(get_browser_factory)]

@@ -9,6 +9,7 @@ import { useAction, useApi } from "@/components/useApi";
 import { api } from "@/lib/api";
 import { dateTime, humanize } from "@/lib/format";
 import type { ApplicationDetail, CoverLetter, PipelineResult, ResumeVersion } from "@/lib/types";
+import { SubmissionPanel } from "./submission";
 
 const MANUAL = ["applied", "under_review", "interview", "offer", "rejected", "withdrawn", "closed"];
 
@@ -27,12 +28,15 @@ export default function ApplicationPage() {
   if (app.error) return <ErrorBox error={app.error} />;
   if (!a) return <Loading />;
   const pending = a.status === "pending_approval" && a.approvals.some((x) => x.kind === "documents" && x.status === "pending");
+  const reloadAll = async () => { await Promise.all([app.reload(), resume.reload(), letter.reload()]); };
 
   const decide = async (approved: boolean) => {
     const r = await action.run(() => api<PipelineResult>(`/applications/${id}/documents/decision`,
       { body: { approved, reason: reason || null } }));
     if (r) {
-      setOutcome(r.application.status === "ready_to_submit" ? "Approved. The application is ready for submission once submission is enabled."
+      setOutcome(r.status === "awaiting_submission_approval" ? "Approved. The form has been filled; check it below before it is submitted."
+        : r.application.status === "applied" ? "Approved and submitted."
+        : r.application.status === "ready_to_submit" ? `Approved. ${r.halt_reason ?? "Ready to submit."}`
         : approved ? "Approved. Research-only mode keeps it prepared without submitting." : "Rejected. Regenerate the materials from the job page when you are ready.");
       await Promise.all([app.reload(), resume.reload(), letter.reload()]);
     }
@@ -59,6 +63,7 @@ export default function ApplicationPage() {
           </div>
         </Card>
       )}
+      <SubmissionPanel app={a} onChange={reloadAll} />
       <div className="grid-2">
         <Card title="Timeline">
           <ol className="timeline">
@@ -67,7 +72,7 @@ export default function ApplicationPage() {
                 <div><StatusBadge status={e.to_status} /> <span className="muted small">by {e.actor}</span></div>
                 <div className="muted small">{dateTime(e.created_at)}</div>
                 {Object.keys(e.evidence).length > 0 && (
-                  <div className="small muted">{Object.entries(e.evidence).filter(([k, v]) => v !== null && typeof v !== "object" && !k.endsWith("_id"))
+                  <div className="small muted">{Object.entries(e.evidence).filter(([k, v]) => v !== null && typeof v !== "object" && !k.endsWith("_id") && !k.endsWith("_hash") && !k.endsWith("_key"))
                     .map(([k, v]) => `${humanize(k)}: ${String(v)}`).join(" · ")}</div>
                 )}
               </li>

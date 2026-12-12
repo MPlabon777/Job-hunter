@@ -43,6 +43,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       STORAGE_BACKEND: local
       STORAGE_LOCAL_PATH: /app/data/uploads
+      MOCK_ATS_BASE_URL: http://mock-ats:8100
     volumes:
       - uploads:/app/data/uploads
     ports:
@@ -66,6 +67,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       STORAGE_BACKEND: local
       STORAGE_LOCAL_PATH: /app/data/uploads
+      MOCK_ATS_BASE_URL: http://mock-ats:8100
     volumes:
       - uploads:/app/data/uploads
     depends_on:
@@ -85,6 +87,14 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+
+  # Development-only stand-in for an employer application site. The mock job source's
+  # apply links point here, so the whole pipeline can run without touching real employers.
+  mock-ats:
+    build: ./backend
+    command: ["uvicorn", "mock_sites.ats:app", "--host", "0.0.0.0", "--port", "8100"]
+    ports:
+      - "${MOCK_ATS_HOST_PORT:-8100}:8100"
 
   web:
     build:

@@ -145,7 +145,7 @@ async def events(session: AsyncSession, app_id: uuid.UUID) -> list[ApplicationEv
 
 
 MANUAL_APPLY_FROM = {S.DISCOVERED, S.SHORTLISTED, S.ANALYZED, S.MATERIALS_PREPARED,
-                     S.PENDING_APPROVAL, S.READY_TO_SUBMIT, S.FAILED}
+                     S.PENDING_APPROVAL, S.READY_TO_SUBMIT, S.FAILED, S.SUBMISSION_UNCERTAIN}
 
 
 async def mark_applied_manually(session: AsyncSession, app: Application,

@@ -7,6 +7,13 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
+# Chromium for the application agent (Playwright). Set INSTALL_BROWSER=0 for images that
+# never run browser automation, such as the beat scheduler.
+ARG INSTALL_BROWSER=1
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN if [ "$INSTALL_BROWSER" = "1" ]; then \
+      .venv/bin/playwright install --with-deps chromium && chmod -R a+rx /ms-playwright; fi
+
 COPY . .
 RUN uv sync --frozen --no-dev && useradd --create-home --uid 10001 app \
     && mkdir -p /app/data/uploads && chown -R app /app/data

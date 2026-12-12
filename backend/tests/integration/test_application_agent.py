@@ -1,0 +1,348 @@
+"""Application Automation agent against the mock ATS in a real headless browser."""
+
+import asyncio
+import socket
+import threading
+import time
+import uuid
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+import httpx
+import pytest
+import uvicorn
+from playwright.async_api import Page
+
+from app.api.deps import get_browser_factory
+from app.automation.adapters.mock_ats import MockATSAdapter
+from app.core.config import get_settings
+from app.db.session import get_sessionmaker
+from app.services.discovery import run_discovery
+from app.sources.mock import MockAdapter
+from mock_sites import ats as mock_ats
+from tests.integration.agent_helpers import ready_user
+
+DESCRIPTION = ("<p>Own Playwright and Selenium automation in Python, API tests with Postman, "
+               "and CI/CD in GitHub Actions for a payments platform.</p><ul><li>4+ years of "
+               "test automation</li><li>SQL</li></ul>")
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+@pytest.fixture(scope="session")
+def ats_url() -> Iterator[str]:
+    port = _free_port()
+    server = uvicorn.Server(uvicorn.Config(mock_ats.app, host="127.0.0.1", port=port,
+                                           log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if server.started:
+            break
+        time.sleep(0.05)
+    yield f"http://127.0.0.1:{port}"
+    server.should_exit = True
+    thread.join(timeout=5)
+
+
+@pytest.fixture(autouse=True)
+def reset_ats() -> None:
+    mock_ats.SUBMISSIONS.clear()
+
+
+def _job(job_id: str, title: str = "Senior SDET") -> dict[str, Any]:
+    return {"id": job_id, "company": "Northwind Payments", "token": "northwind", "title": title,
+            "location": "Remote", "employment": "Full-time", "salary": [120000, 150000],
+            "hours_ago": 3, "description": DESCRIPTION}
+
+
+async def _user_with_job(client: httpx.AsyncClient, ats_url: str, job_id: str,
+                         mode: str = "assisted", email: str = "jane@example.com",
+                         answers: bool = True) -> dict[str, Any]:
+    auth = await ready_user(client, email=email, search=False)
+    h = auth["headers"]
+    if answers:
+        for key, q, a in (("work_authorization", "Are you authorized to work in the US?", "Yes"),
+                          ("requires_sponsorship", "Do you require visa sponsorship?", "No")):
+            r = await client.put("/api/v1/profile/answers", headers=h, json={
+                "question_key": key, "question_text": q, "answer": a, "reuse_allowed": True})
+            assert r.status_code == 200, r.text
+    body: dict[str, Any] = {"automation_mode": mode}
+    if mode == "autonomous":
+        body["current_password"] = "correct horse battery"
+    assert (await client.put("/api/v1/automation", headers=h, json=body)).status_code == 200
+    async with get_sessionmaker()() as session:
+        await run_discovery(session, uuid.UUID(auth["user_id"]),
+                            {"mock": MockAdapter(ats_url, jobs=[_job(job_id)])})
+        await session.commit()
+    jobs = (await client.get("/api/v1/jobs", headers=h)).json()
+    auth["job"] = next(j for j in jobs if j["apply_url"].endswith(job_id))
+    return auth
+
+
+async def _to_documents_approved(client: httpx.AsyncClient, auth: dict[str, Any]) -> dict:  # type: ignore[type-arg]
+    h = auth["headers"]
+    r = await client.post(f"/api/v1/jobs/{auth['job']['id']}/applications", headers=h,
+                          json={"use_llm": False, "force": True})
+    app = r.json()["application"]
+    r = await client.post(f"/api/v1/applications/{app['id']}/documents/decision", headers=h,
+                          json={"approved": True})
+    assert r.status_code == 200, r.text
+    return r.json()  # type: ignore[no-any-return]
+
+
+async def test_assisted_fill_preview_approve_submit(client: httpx.AsyncClient,
+                                                    ats_url: str) -> None:
+    auth = await _user_with_job(client, ats_url, "nw-1")
+    h = auth["headers"]
+    out = await _to_documents_approved(client, auth)
+    assert out["status"] == "awaiting_submission_approval", out
+    assert out["steps"][-2:] == ["document_approval", "fill_preview"]
+    app_id = out["application"]["id"]
+    assert out["application"]["status"] == "pending_approval"
+    assert mock_ats.SUBMISSIONS == []  # nothing sent before approval
+
+    answers = {a["field_label"]: a for a in (await client.get(
+        f"/api/v1/applications/{app_id}/answers", headers=h)).json()}
+    assert answers["First name"]["answer"] == "Jane" and answers["First name"]["source"] == "profile"
+    assert answers["Email"]["answer"] == "jane.tester@example.com"
+    assert answers["Resume/CV"]["answer"].startswith("resume_version:")
+    assert answers["Cover letter"]["answer"].startswith("cover_letter:")
+    assert answers["Are you legally authorized to work in the United States?"]["answer"] == "Yes"
+    sponsorship = "Will you now or in the future require sponsorship for employment visa status?"
+    assert answers[sponsorship]["answer"] == "No"
+    assert "Gender" not in answers and "Veteran status" not in answers  # never guessed
+    assert "What are your salary expectations?" not in answers
+    png = await client.get(f"/api/v1/applications/{app_id}/preview.png", headers=h)
+    assert png.status_code == 200 and png.content[:4] == b"\x89PNG"
+
+    r = await client.post(f"/api/v1/applications/{app_id}/submission/decision", headers=h,
+                          json={"approved": True})
+    assert r.status_code == 200, r.text
+    done = r.json()
+    assert done["status"] == "completed" and done["application"]["status"] == "applied"
+    conf = done["application"]["confirmation"]
+    assert conf["reference"].startswith("MOCK-") and conf["method"] == "confirmation_page"
+    assert len(mock_ats.SUBMISSIONS) == 1
+    sub = mock_ats.SUBMISSIONS[0]
+    assert sub["fields"]["first_name"] == "Jane" and sub["fields"]["q_sponsorship"] == "No"
+    assert sub["files"]["resume"] == "Jane_QTester_Resume.docx"  # last name parsed as "Q Tester"
+    assert "eeo_gender" not in sub["fields"] or sub["fields"]["eeo_gender"] == ""
+
+    # Duplicate prevention: the application cannot be submitted again.
+    again = (await client.post(f"/api/v1/applications/{app_id}/submission", headers=h)).json()
+    assert again["status"] == "halted" and "applied" in again["halt_reason"]
+    r = await client.post(f"/api/v1/jobs/{auth['job']['id']}/applications", headers=h,
+                          json={"use_llm": False, "force": True})
+    assert r.json()["status"] == "halted"
+    assert len(mock_ats.SUBMISSIONS) == 1
+    events = (await client.get(f"/api/v1/applications/{app_id}", headers=h)).json()["events"]
+    assert [e["to_status"] for e in events][-4:] == [
+        "pending_approval", "ready_to_submit", "submitting", "applied"]
+    notes = (await client.get("/api/v1/notifications", headers=h)).json()
+    assert any(n["type"] == "applied" for n in notes)
+
+
+async def test_autonomous_mode_submits_after_document_approval(client: httpx.AsyncClient,
+                                                               ats_url: str) -> None:
+    auth = await _user_with_job(client, ats_url, "nw-2", mode="autonomous")
+    out = await _to_documents_approved(client, auth)
+    assert out["steps"][-3:] == ["document_approval", "fill_preview", "submit"]
+    assert out["application"]["status"] == "applied"
+    assert len(mock_ats.SUBMISSIONS) == 1
+
+
+async def test_research_only_never_opens_a_form(client: httpx.AsyncClient, ats_url: str) -> None:
+    auth = await _user_with_job(client, ats_url, "nw-3", mode="research_only")
+    out = await _to_documents_approved(client, auth)
+    assert out["application"]["status"] == "materials_prepared"
+    assert "fill_preview" not in out["steps"]
+    r = await client.post(f"/api/v1/applications/{out['application']['id']}/submission",
+                          headers=auth["headers"])
+    assert r.json()["status"] == "halted"
+    assert mock_ats.SUBMISSIONS == []
+
+
+async def test_captcha_stops_and_asks_the_user(client: httpx.AsyncClient, ats_url: str) -> None:
+    auth = await _user_with_job(client, ats_url, "captcha-1", mode="autonomous")
+    out = await _to_documents_approved(client, auth)
+    assert out["status"] == "halted" and "CAPTCHA" in out["halt_reason"]
+    assert out["application"]["status"] == "ready_to_submit"
+    detail = (await client.get(f"/api/v1/applications/{out['application']['id']}",
+                               headers=auth["headers"])).json()
+    assert detail["approvals"][0]["kind"] == "manual_action"
+    assert mock_ats.SUBMISSIONS == []
+
+
+async def test_unknown_required_question_is_escalated(client: httpx.AsyncClient,
+                                                      ats_url: str) -> None:
+    auth = await _user_with_job(client, ats_url, "custom-1", mode="autonomous")
+    h = auth["headers"]
+    out = await _to_documents_approved(client, auth)
+    assert out["status"] == "halted" and "need your answer" in out["halt_reason"]
+    app_id = out["application"]["id"]
+    detail = (await client.get(f"/api/v1/applications/{app_id}", headers=h)).json()
+    questions = detail["approvals"][0]["payload_snapshot"]["questions"]
+    assert [q["label"] for q in questions] == [
+        "Describe a time you designed a Kafka consumer test harness."]
+    assert mock_ats.SUBMISSIONS == []
+
+    await client.put("/api/v1/profile/answers", headers=h, json={
+        "question_key": "kafka_harness",
+        "question_text": "Describe a time you designed a Kafka consumer test harness.",
+        "answer": "I have not designed one; I have tested REST and event APIs with Postman.",
+        "reuse_allowed": True})
+    out = (await client.post(f"/api/v1/applications/{app_id}/submission", headers=h)).json()
+    assert out["application"]["status"] == "applied"
+    assert mock_ats.SUBMISSIONS[0]["fields"]["q_custom"].startswith("I have not designed one")
+
+
+async def test_server_error_is_verified_before_any_retry(client: httpx.AsyncClient,
+                                                         ats_url: str) -> None:
+    auth = await _user_with_job(client, ats_url, "error-1", mode="autonomous")
+    out = await _to_documents_approved(client, auth)
+    # 500 after the click: the status check found no application, so it is safe to retry.
+    assert out["application"]["status"] == "ready_to_submit"
+    assert "no record" in out["halt_reason"]
+    events = (await client.get(f"/api/v1/applications/{out['application']['id']}",
+                               headers=auth["headers"])).json()["events"]
+    assert [e["to_status"] for e in events][-3:] == [
+        "submitting", "submission_uncertain", "ready_to_submit"]
+
+
+async def test_lost_response_stays_uncertain_until_verified(
+    client: httpx.AsyncClient, ats_url: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(get_settings(), "submit_timeout_seconds", 2.0)
+    auth = await _user_with_job(client, ats_url, "slow-1", mode="autonomous")
+    h = auth["headers"]
+    out = await _to_documents_approved(client, auth)
+    app_id = out["application"]["id"]
+    assert out["application"]["status"] == "submission_uncertain", out
+    # No second attempt while uncertain.
+    again = (await client.post(f"/api/v1/applications/{app_id}/submission", headers=h)).json()
+    assert again["status"] == "halted"
+    await asyncio.sleep(7)  # the mock ATS finishes recording the slow submission
+    r = await client.post(f"/api/v1/applications/{app_id}/verify-submission", headers=h)
+    assert r.status_code == 200 and r.json()["status"] == "applied"
+    assert r.json()["confirmation"]["method"] == "status_check"
+    assert len(mock_ats.SUBMISSIONS) == 1
+
+
+async def test_crash_after_click_is_uncertain_not_retried(
+    client: httpx.AsyncClient, ats_url: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def boom(self: MockATSAdapter, page: Page) -> None:
+        raise RuntimeError("browser crashed")
+
+    monkeypatch.setattr(MockATSAdapter, "submit", boom)
+    auth = await _user_with_job(client, ats_url, "nw-4", mode="autonomous")
+    out = await _to_documents_approved(client, auth)
+    # The crash came after SUBMITTING was recorded. With no answer from the site, an
+    # immediate "no record" is not trusted: it stays uncertain until verified or confirmed.
+    app_id = out["application"]["id"]
+    h = auth["headers"]
+    assert out["application"]["status"] == "submission_uncertain"
+    r = await client.post(f"/api/v1/applications/{app_id}/verify-submission", headers=h)
+    assert r.json()["status"] == "submission_uncertain"  # still inside the grace period
+    again = (await client.post(f"/api/v1/applications/{app_id}/submission", headers=h)).json()
+    assert again["status"] == "halted"
+    r = await client.post(f"/api/v1/applications/{app_id}/not-submitted", headers=h)
+    assert r.json()["status"] == "ready_to_submit"  # the user confirmed it did not go through
+    assert mock_ats.SUBMISSIONS == []
+
+
+async def test_browser_failure_before_submit_changes_nothing(client: httpx.AsyncClient,
+                                                             ats_url: str) -> None:
+    @asynccontextmanager
+    async def broken() -> AsyncIterator[Page]:
+        raise RuntimeError("chromium failed to start")
+        yield  # pragma: no cover
+
+    from app.main import app as fastapi_app
+    fastapi_app.dependency_overrides[get_browser_factory] = lambda: broken
+    auth = await _user_with_job(client, ats_url, "nw-5", mode="autonomous")
+    out = await _to_documents_approved(client, auth)
+    assert out["status"] == "halted" and "Nothing was submitted" in out["halt_reason"]
+    assert out["application"]["status"] == "ready_to_submit"
+    fastapi_app.dependency_overrides.pop(get_browser_factory)
+    retry = (await client.post(f"/api/v1/applications/{out['application']['id']}/submission",
+                               headers=auth["headers"])).json()
+    assert retry["application"]["status"] == "applied"
+
+
+async def test_changed_answers_invalidate_the_approved_preview(client: httpx.AsyncClient,
+                                                                ats_url: str) -> None:
+    auth = await _user_with_job(client, ats_url, "nw-6")
+    h = auth["headers"]
+    out = await _to_documents_approved(client, auth)
+    app_id = out["application"]["id"]
+    await client.patch("/api/v1/profile", headers=h, json={"phone": "+1 512 555 0199"})
+    done = (await client.post(f"/api/v1/applications/{app_id}/submission/decision", headers=h,
+                              json={"approved": True})).json()
+    assert done["status"] == "halted" and "changed" in done["halt_reason"]
+    assert done["application"]["status"] == "ready_to_submit"
+    assert mock_ats.SUBMISSIONS == []
+
+
+async def test_real_employer_hosts_are_refused_while_live_is_off(
+    client: httpx.AsyncClient, ats_url: str,
+) -> None:
+    auth = await _user_with_job(client, "https://boards.greenhouse.io/acme", "nw-7",
+                                mode="autonomous")
+    out = await _to_documents_approved(client, auth)
+    assert out["status"] == "halted" and "Live submission" in out["halt_reason"]
+    assert out["application"]["status"] == "ready_to_submit"
+
+
+async def test_pause_and_daily_limit(client: httpx.AsyncClient, ats_url: str) -> None:
+    auth = await _user_with_job(client, ats_url, "nw-8", mode="autonomous")
+    h = auth["headers"]
+    await client.put("/api/v1/automation", headers=h, json={"daily_application_limit": 0})
+    out = await _to_documents_approved(client, auth)
+    assert out["status"] == "halted" and "Daily application limit" in out["halt_reason"]
+    app_id = out["application"]["id"]
+    await client.put("/api/v1/automation", headers=h, json={"daily_application_limit": 5})
+    await client.post("/api/v1/automation/pause", headers=h)
+    out = (await client.post(f"/api/v1/applications/{app_id}/submission", headers=h)).json()
+    assert out["status"] == "halted" and out["halt_reason"] == "Automation is paused"
+    assert mock_ats.SUBMISSIONS == []
+
+
+async def test_concurrent_submissions_cannot_double_submit(client: httpx.AsyncClient,
+                                                           ats_url: str) -> None:
+    auth = await _user_with_job(client, ats_url, "nw-9", mode="autonomous")
+    h = auth["headers"]
+    r = await client.post(f"/api/v1/jobs/{auth['job']['id']}/applications", headers=h,
+                          json={"use_llm": False, "force": True})
+    app_id = r.json()["application"]["id"]
+    await client.post("/api/v1/automation/pause", headers=h)
+    out = (await client.post(f"/api/v1/applications/{app_id}/documents/decision", headers=h,
+                             json={"approved": True})).json()
+    assert out["application"]["status"] == "ready_to_submit"  # paused: stopped before the form
+    await client.post("/api/v1/automation/resume", headers=h)
+    results = await asyncio.gather(
+        *[client.post(f"/api/v1/applications/{app_id}/submission", headers=h) for _ in range(3)])
+    statuses = sorted(r.status_code for r in results)
+    assert statuses.count(200) >= 1 and set(statuses) <= {200, 409}
+    assert len(mock_ats.SUBMISSIONS) == 1
+    final = (await client.get(f"/api/v1/applications/{app_id}", headers=h)).json()
+    assert final["status"] == "applied"
+
+
+async def test_other_users_cannot_submit(client: httpx.AsyncClient, ats_url: str) -> None:
+    auth = await _user_with_job(client, ats_url, "nw-10")
+    out = await _to_documents_approved(client, auth)
+    other = await ready_user(client, email="bob@example.com", search=False)
+    app_id = out["application"]["id"]
+    for path in ("submission", "submission/decision", "verify-submission", "answers"):
+        method = "GET" if path == "answers" else "POST"
+        r = await client.request(method, f"/api/v1/applications/{app_id}/{path}",
+                                 headers=other["headers"], json={"approved": True})
+        assert r.status_code == 404, path
+    assert mock_ats.SUBMISSIONS == []
