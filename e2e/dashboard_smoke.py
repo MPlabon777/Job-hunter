@@ -86,8 +86,9 @@ def run(shots: Path | None) -> None:
         expect(page.get_by_role("heading", name="Your approval is needed")).to_have_count(0)
 
         page.get_by_role("link", name="Agent activity").click()
-        expect(page.locator(".table-click").get_by_role("cell", name="Cover letter").first).to_be_visible()
-        page.locator(".table-click").get_by_role("cell", name="Filtering").first.click()
+        runs = page.locator(".table-click")  # the run list (the health table has agent names too)
+        expect(runs.get_by_role("cell", name="Cover letter").first).to_be_visible()
+        runs.get_by_role("cell", name="Filtering").first.click()
         expect(page.get_by_text("Scored", exact=False).first).to_be_visible()
         shot(page, shots, "activity")
 
