@@ -15,12 +15,19 @@ click the employer's submit button yourself.
    as the dashboard. New documents are drafts until you approve them in the dashboard.
 4. Fills each field from your profile or from an answer you saved and confirmed. Attaches the
    documents to the upload fields.
-5. Leaves everything else to you and outlines it in orange: questions without a confirmed
-   answer, sensitive questions (gender, race, veteran or disability status, and so on) unless
-   you marked the saved answer reusable, and CAPTCHAs. Passwords and hidden fields are never
+5. Answers common questions you have no saved answer for (setting, on by default):
+   - "Why do you want to work here?", "Tell us about yourself": a short answer built from the
+     job posting and your verified resume facts, quoted as they are. No AI, nothing invented.
+   - Salary expectations: "Open to discussion" (or a "Negotiable" option). A field that needs a
+     number is left for you. Start date: "Flexible" (or a matching option).
+   - Voluntary self-identification (gender, race/ethnicity, veteran, disability): your answers
+     from the popup's **My self-identification** section; otherwise the form's own "decline to
+     answer" option.
+6. Leaves everything else to you and outlines it in orange: questions it has no answer for
+   (relocation, specific experience questions...), other sensitive questions, and CAPTCHAs. Passwords and hidden fields are never
    touched, and nothing you already typed is overwritten.
-6. Warns you if Job-Hunter already has this job as applied.
-7. When you submit the form, records the application as applied (you can turn this off and use
+7. Warns you if Job-Hunter already has this job as applied.
+8. When you submit the form, records the application as applied (you can turn this off and use
    the **I submitted this** button instead).
 
 Automatic filling stops while automation is paused in the dashboard. The **Fill this page now**
@@ -48,6 +55,7 @@ there.
 | Fill application forms as soon as I open them | on | Off: a small panel offers a **Fill** button instead |
 | Prepare a tailored resume and cover letter for each job | on | Off: only documents that already exist for the job are attached |
 | Attach tailored documents before I approve them | on | Off: only documents you approved in the dashboard are attached |
+| Answer common questions generally | on | Off: those questions are left for you |
 | Let AI rephrase documents | on | Off: deterministic documents, no LLM call |
 | Record the application when I submit the form | on | |
 | Replace answers already in the form | off | |

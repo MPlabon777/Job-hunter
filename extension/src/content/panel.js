@@ -49,6 +49,9 @@
     return n;
   }
 
+  // "Why us?: answer" reads badly; a label that already ends a sentence needs no colon.
+  const lead = (label) => (/[?:.]$/.test(label) ? `${label} ` : `${label}: `);
+
   class Panel {
     constructor(actions) {
       this.actions = actions;
@@ -100,11 +103,17 @@
           el('span', { class: `badge${f.status === 'approved' ? ' ok' : ''}` },
             f.status === 'approved' ? 'approved' : 'draft')))));
       }
+      if (r.general && r.general.length) {
+        parts.push(el('h4', {}, `General answers (${r.general.length})`));
+        parts.push(el('ul', {}, ...r.general.map((g) => el('li', {
+          class: 'need', title: 'Show this field', onclick: () => this.actions.focus(g.name),
+        }, `${lead(g.label)}${g.value.length > 90 ? `${g.value.slice(0, 90)}…` : g.value}`))));
+      }
       if (r.needs.length) {
         parts.push(el('h4', {}, `Needs you (${r.needs.length})`));
         parts.push(el('ul', {}, ...r.needs.map((n) => el('li', {
           class: 'need', title: 'Show this field', onclick: () => this.actions.focus(n.name),
-        }, `${n.label || n.name}${n.required ? ' (required)' : ''}: ${n.reason}`))));
+        }, `${lead(`${n.label || n.name}${n.required ? ' (required)' : ''}`)}${n.reason}`))));
       }
       if (kept.length) {
         parts.push(el('div', { class: 'muted' },

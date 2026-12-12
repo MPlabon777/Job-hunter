@@ -17,10 +17,11 @@ from pydantic import HttpUrl
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.common.profile import load_profile
 from app.agents.cover_letter import agent as cover_letter_agent
 from app.agents.resume import agent as resume_agent
 from app.automation.fields import FormField
-from app.automation.mapping import MappingContext, SavedAnswer, map_fields
+from app.automation.mapping import MappingContext, MappingResult, SavedAnswer, map_fields
 from app.core.errors import ConflictError, NotFoundError, ValidationFailed
 from app.core.ids import uuid7
 from app.db.enums import ApplicationStatus, DocumentStatus, UserJobStateValue
@@ -50,6 +51,7 @@ from app.schemas.extension import (
     Trigger,
 )
 from app.services import applications as apps
+from app.services import general_answers
 from app.services import jobs as job_store
 from app.services.storage import Storage
 from app.sources.base import NormalizedJob
@@ -350,8 +352,10 @@ async def fill_plan(session: AsyncSession, user_id: uuid.UUID, body: FillPlanIn)
                              sensitive=a.sensitive, reuse_allowed=a.reuse_allowed)
                  for a in answers],
     )
-    fields = [FormField(**f.model_dump()) for f in body.fields]
+    fields = [FormField(**f.model_dump(exclude={"max_length"})) for f in body.fields]
     mapping = map_fields(fields, ctx)
+    general = await _general_answers(session, user_id, body, fields, mapping) \
+        if body.general_answers else []
 
     values: list[FillValue] = []
     files: list[FillFile] = []
@@ -368,6 +372,12 @@ async def fill_plan(session: AsyncSession, user_id: uuid.UUID, body: FillPlanIn)
                                     source=source, source_ref=f.source_ref,
                                     sensitive=f.sensitive))
 
+    answered = {g.name for g in general}
+    values += general
+    escalations = [e for e in mapping.escalations if e.name not in answered]
+    answered_labels = {g.label for g in general}
+    skipped = [label for label in mapping.skipped_optional if label not in answered_labels]
+
     used = {x.document.id for x in files}
     if letter_doc and any(v.source == "cover_letter" for v in values):
         used.add(letter_doc.id)
@@ -380,15 +390,39 @@ async def fill_plan(session: AsyncSession, user_id: uuid.UUID, body: FillPlanIn)
 
     app = await _application(session, user_id, body.job_id) if body.job_id else None
     applied = app is not None and ApplicationStatus(app.status) in APPLIED_STATES
+    if general:
+        notes.append(f"Answered {len(general)} common question{'s' if len(general) != 1 else ''}"
+                     " with general answers. Read them before you submit.")
     if applied:
         notes.insert(0, "You already applied to this job. Check before submitting again.")
     return FillPlanOut(
         values=values, files=files,
         escalations=[FillEscalation(name=e.name, label=e.label, reason=e.reason,
                                     required=e.required, sensitive=e.sensitive)
-                     for e in mapping.escalations],
-        skipped_optional=mapping.skipped_optional, complete=mapping.complete,
+                     for e in escalations],
+        skipped_optional=skipped, complete=not any(e.required for e in escalations),
         already_applied=applied, submitted_at=app.submitted_at if app else None, notes=notes)
+
+
+async def _general_answers(session: AsyncSession, user_id: uuid.UUID, body: FillPlanIn,
+                           fields: list[FormField], mapping: MappingResult) -> list[FillValue]:
+    filled = {f.name for f in mapping.filled}
+    open_fields = [(f, p) for f, p in zip(fields, body.fields, strict=True)
+                   if f.name not in filled]
+    if not open_fields:
+        return []
+    profile = await load_profile(session, user_id)
+    job = await session.get(JobPosting, body.job_id) if body.job_id else None
+    company_row = await session.get(Company, job.company_id) if job and job.company_id else None
+    out: list[FillValue] = []
+    for f, page in open_fields:
+        ga = general_answers.answer(f, profile, job, company_row.name if company_row else None,
+                                    page.max_length)
+        if ga is not None:
+            out.append(FillValue(name=f.name, label=f.label, kind=f.kind, value=ga.value,
+                                 source=general_answers.SOURCE, source_ref=ga.kind,
+                                 sensitive=general_answers.is_demographic(f)))
+    return out
 
 
 # ---- recording the user's own submission --------------------------------------------------

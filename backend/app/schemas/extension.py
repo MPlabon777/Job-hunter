@@ -87,6 +87,7 @@ class PageField(BaseModel):
     required: bool = False
     options: list[str] = Field(default_factory=list, max_length=500)
     accept: str | None = Field(default=None, max_length=300)
+    max_length: int | None = Field(default=None, ge=1)  # the control's maxlength, if any
 
 
 class FillPlanIn(BaseModel):
@@ -97,6 +98,9 @@ class FillPlanIn(BaseModel):
     cover_letter_id: uuid.UUID | None = None
     # When False, only documents the user already approved are attached.
     allow_drafts: bool = True
+    # Answer common questions with no saved answer ("why us", salary, start date, voluntary
+    # demographics) with general answers built from verified facts. See general_answers.py.
+    general_answers: bool = True
     trigger: Trigger = "manual"
 
 

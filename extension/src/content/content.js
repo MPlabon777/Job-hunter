@@ -89,7 +89,7 @@
       const plan = await send('fillPlan', { body: {
         job_id: job.job_id, page_url: location.href, fields, trigger,
         resume_version_id: state.resumeId, cover_letter_id: state.letterId,
-        allow_drafts: settings.allowDrafts,
+        allow_drafts: settings.allowDrafts, general_answers: settings.generalAnswers,
       } });
       const report = kit.applyValues(form, plan.values, { overwrite: settings.overwrite });
       const files = await attachDocuments(form, plan.files, settings);
@@ -101,7 +101,10 @@
       const notes = [...plan.notes];
       if (kit.hasCaptcha(document)) notes.push('This page has a CAPTCHA. Complete it yourself.');
       watchSubmit(form, settings);
-      p.result({ report, files, needs, notes, jobId: job.job_id });
+      const filledNames = new Set(report.filter((r) => r.result === 'filled').map((r) => r.name));
+      const general = plan.values.filter((v) => v.source === 'general_answer' &&
+        filledNames.has(v.name));
+      p.result({ report, files, needs, notes, general, jobId: job.job_id });
     } catch (err) {
       if (err.code === 'automation_paused') {
         p.offer('Automation is paused, so nothing was filled automatically.');

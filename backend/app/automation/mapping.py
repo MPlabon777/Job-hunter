@@ -49,6 +49,12 @@ CANONICAL: list[tuple[str, re.Pattern[str]]] = [
     ("relocation", re.compile(r"relocat", re.I)),
     ("motivation", re.compile(r"why do you want|why are you interested|what interests you",
                               re.I)),
+    # Voluntary self-identification. These are sensitive: a saved answer is used only when the
+    # user marked it reusable.
+    ("gender", re.compile(r"\bgender\b|^sex$", re.I)),
+    ("race_ethnicity", re.compile(r"\brace\b|\bracial\b|ethnicity", re.I)),
+    ("veteran_status", re.compile(r"veteran", re.I)),
+    ("disability_status", re.compile(r"disab", re.I)),
 ]
 
 
@@ -155,7 +161,22 @@ def fit_option(answer: str, options: list[str]) -> str | None:
         if len(hits) == 1:
             return hits[0]
     starts = [o for o in options if o.strip().lower().startswith(norm) and len(norm) >= 3]
-    return starts[0] if len(starts) == 1 else None
+    if len(starts) == 1:
+        return starts[0]
+    # A negative answer ("No", "I am not a protected veteran") picks the one negative option,
+    # e.g. "No, I do not have a disability". Decline-to-answer options never count.
+    if NEGATIVE.match(norm):
+        hits = [o for o in options if NEGATIVE.search(o.lower()) and not DECLINE.search(o)]
+        if len(hits) == 1:
+            return hits[0]
+    return None
+
+
+NEGATIVE = re.compile(r"^(no\b|not\b|none\b|i am not\b|i'm not\b|i do not\b|i don.?t\b)|"
+                      r"\b(not|don.?t|do not)\b", re.I)
+DECLINE = re.compile(r"decline|don.?t (wish|want)|do not (wish|want)|prefer not|rather not|"
+                     r"choose not|"
+                     r"not (to )?(say|answer|disclose)|wish not", re.I)
 
 
 def map_fields(fields: list[FormField], ctx: MappingContext) -> MappingResult:

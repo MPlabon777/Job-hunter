@@ -19,6 +19,7 @@
     autoFill: true, // fill application forms as soon as they are detected
     tailor: true, // generate (or reuse) a tailored resume and cover letter for each job
     allowDrafts: true, // attach tailored documents before they are approved in the dashboard
+    generalAnswers: true, // answer "why us", salary, start date and similar with general answers
     useLlm: true, // let the backend use the LLM for rewriting (validated against facts)
     recordOnSubmit: true, // record the application when the user submits the form
     overwrite: false, // replace values already in the form
@@ -199,6 +200,13 @@
 
     fillPlan(body) {
       return this.request('/api/v1/extension/fill-plan', { method: 'POST', body });
+    }
+
+    answers() { return this.request('/api/v1/profile/answers'); }
+
+    /** Save one answer the user typed (in the popup), as their own confirmed answer. */
+    saveAnswer(answer) {
+      return this.request('/api/v1/profile/answers', { method: 'PUT', body: answer });
     }
 
     markApplied(jobId, body) {

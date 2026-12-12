@@ -115,8 +115,11 @@
       }
       const options = kind === 'select'
         ? [...el.options].filter((o) => o.value !== '').map((o) => clean(o.textContent)) : [];
-      out.set(key, { name: key, label: labelFor(el, scope).slice(0, 1000), kind, required,
-        options, accept: el.getAttribute('accept') });
+      const field = { name: key, label: labelFor(el, scope).slice(0, 1000), kind, required,
+        options, accept: el.getAttribute('accept') };
+      const max = parseInt(el.getAttribute('maxlength') || '', 10);
+      if (max > 0) field.max_length = max;
+      out.set(key, field);
     }
     return [...out.values()];
   }
