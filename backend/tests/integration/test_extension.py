@@ -406,7 +406,7 @@ async def test_saved_self_identification_answers_are_used(client: httpx.AsyncCli
     auth = await ready_user(client, search=False)
     h = auth["headers"]
     job_id = (await _resolve(client, h)).json()["job_id"]
-    for key, answer in (("gender", "Male"), ("race_ethnicity", "Asian"),
+    for key, answer in (("gender", "Male"), ("race_ethnicity", "South Asian | Asian"),
                         ("veteran_status", "I am not a protected veteran"),
                         ("disability_status", "No")):
         r = await client.put("/api/v1/profile/answers", headers=h, json={
@@ -417,6 +417,7 @@ async def test_saved_self_identification_answers_are_used(client: httpx.AsyncCli
     values = {v["name"]: v for v in (await _plan(client, h, job_id))["values"]}
     assert values["eeo_gender"] == {**values["eeo_gender"], "value": "Male",
                                     "source": "saved_answer"}
+    # No "South Asian" on this form, so the fallback "Asian" picks its option.
     assert values["eeo_race"]["value"] == "Asian (Not Hispanic or Latino)"
     assert values["eeo_veteran"]["value"] == "I am not a protected veteran"
     assert values["eeo_disability"]["value"] == (

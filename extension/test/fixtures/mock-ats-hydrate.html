@@ -1,0 +1,37 @@
+<!doctype html><html><head><title>Acme Robotics — application</title><meta name="ats" content="mock-ats"><style>body{font-family:sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem}
+label{display:block;margin:.8rem 0 .2rem}input,select,textarea{width:100%;padding:.4rem}
+input[type=radio],input[type=checkbox]{width:auto;margin-right:.4rem}
+fieldset{margin:1rem 0}.req{color:#b00}
+.select__control{display:flex;border:1px solid #999;padding:.3rem;cursor:pointer}
+.select__value-container{flex:1;display:flex;gap:.3rem}.select__input{border:0;flex:1}
+.select__menu{border:1px solid #999;background:#fff}.select__option{padding:.3rem}
+.select__option:hover{background:#def}</style></head><body><script type="application/ld+json">{"@context": "https://schema.org", "@type": "JobPosting", "title": "Senior SDET", "hiringOrganization": {"@type": "Organization", "name": "Acme Robotics"}, "jobLocation": {"@type": "Place", "address": {"addressLocality": "Remote"}}, "description": "<p>Own Playwright and Selenium automation in Python, API tests with Postman, CI/CD with Jenkins, and SQL data checks.<\/p>"}</script><h1>Apply to Acme Robotics</h1><p class="job-ref">Job hydrate-7</p><form id="application-form" method="post" action="/acme-robotics/jobs/hydrate-7/apply" enctype="multipart/form-data"><label for="first_name">First name <span class="req">*</span></label><input id="first_name" name="first_name" type="text" required><label for="last_name">Last name <span class="req">*</span></label><input id="last_name" name="last_name" type="text" required><label for="email">Email <span class="req">*</span></label><input id="email" name="email" type="email" required><label for="phone">Phone <span class="req">*</span></label><input id="phone" name="phone" type="tel" required><label for="location">Location (city)</label><input id="location" name="location" type="text"><label for="linkedin">LinkedIn profile</label><input id="linkedin" name="linkedin" type="url"><label for="resume">Resume/CV <span class="req">*</span></label><input id="resume" name="resume" type="file" required accept=".pdf,.docx"><label for="cover_letter">Cover letter</label><input id="cover_letter" name="cover_letter" type="file" accept=".pdf,.docx"><label for="q_work_auth">Are you legally authorized to work in the United States? <span class="req">*</span></label><select id="q_work_auth" name="q_work_auth" required><option value="">Select…</option><option value="Yes">Yes</option><option value="No">No</option></select><fieldset><legend>Will you now or in the future require sponsorship for employment visa status? <span class="req">*</span></legend><label><input type="radio" name="q_sponsorship" value="Yes" required> Yes</label><label><input type="radio" name="q_sponsorship" value="No" required> No</label></fieldset><label for="q_salary">What are your salary expectations?</label><input id="q_salary" name="q_salary" type="text"><label for="q_why">Why do you want to work at Acme Robotics?</label><textarea id="q_why" name="q_why" rows="4"></textarea><label><input type="checkbox" name="consent_future" value="yes"> I agree that my details may be kept for future openings</label><fieldset><legend>Voluntary self-identification</legend><label for="eeo_gender">Gender</label><select id="eeo_gender" name="eeo_gender"><option value="">Select…</option><option value="Male">Male</option><option value="Female">Female</option><option value="Non-binary">Non-binary</option><option value="I don&#x27;t wish to answer">I don&#x27;t wish to answer</option></select><label for="eeo_veteran">Veteran status</label><select id="eeo_veteran" name="eeo_veteran"><option value="">Select…</option><option value="I am a protected veteran">I am a protected veteran</option><option value="I am not a protected veteran">I am not a protected veteran</option><option value="I don&#x27;t wish to answer">I don&#x27;t wish to answer</option></select></fieldset><button type="submit" id="submit_app">Submit application</button></form><script>
+(function () {
+  var form = document.getElementById('application-form');
+  var pristine = form.outerHTML;
+  var htmlKids = Array.prototype.slice.call(document.documentElement.children);
+  var bodyKids = Array.prototype.slice.call(document.body.children);
+  var count = 0, armed = false, rerenders = 0;
+  function hydrate() {
+    Array.prototype.slice.call(document.documentElement.children).forEach(function (n) {
+      if (htmlKids.indexOf(n) < 0) n.remove(); });
+    Array.prototype.slice.call(document.body.children).forEach(function (n) {
+      if (bodyKids.indexOf(n) < 0 && n.tagName !== 'FORM') n.remove(); });
+    var box = document.createElement('div');
+    box.innerHTML = pristine;
+    document.getElementById('application-form').replaceWith(box.firstElementChild);
+    count += 1;
+    document.body.setAttribute('data-hydrated', String(count));
+  }
+  var ms = parseInt(new URLSearchParams(location.search).get('hydrate_ms') || '1500', 10);
+  setTimeout(function () {
+    hydrate();
+    armed = true;
+  }, ms);
+  document.addEventListener('input', function () {
+    if (!armed || rerenders) return;
+    rerenders = 1;
+    setTimeout(hydrate, 1500);
+  }, true);
+})();
+</script></body></html>

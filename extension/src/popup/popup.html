@@ -49,7 +49,9 @@
     <fieldset>
       <legend>My self-identification (voluntary questions)</legend>
       <p class="fine">Saved to your profile as private answers that may be reused. Leave a box
-        empty to decline that question.</p>
+        empty to decline that question. To give a more specific answer with a fallback, list
+        them in order with |, for example <q>South Asian | Asian</q>: the first one a form
+        offers is used, and a finer choice you did not list is left for you.</p>
       <label for="ans-gender">Gender</label>
       <input id="ans-gender" data-answer="gender" list="gender-list">
       <label for="ans-race">Race / ethnicity</label>
@@ -59,7 +61,7 @@
       <label for="ans-disability">Disability</label>
       <input id="ans-disability" data-answer="disability_status" list="disability-list">
       <datalist id="gender-list"><option value="Male"><option value="Female"><option value="Non-binary"></datalist>
-      <datalist id="race-list"><option value="Asian"><option value="Black or African American"><option value="Hispanic or Latino"><option value="White"><option value="Two or more races"></datalist>
+      <datalist id="race-list"><option value="South Asian | Asian"><option value="Asian"><option value="Black or African American"><option value="Hispanic or Latino"><option value="White"><option value="Two or more races"></datalist>
       <datalist id="veteran-list"><option value="I am not a protected veteran"><option value="I am a protected veteran"></datalist>
       <datalist id="disability-list"><option value="No, I do not have a disability"><option value="Yes, I have a disability"></datalist>
       <button id="save-answers">Save answers</button>

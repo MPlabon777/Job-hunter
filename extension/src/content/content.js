@@ -16,6 +16,43 @@
   let running = false;
   let lastUrl = null;
   let state = { jobId: null, resumeId: null, letterId: null, form: null, recorded: false };
+  // After a fill, the answers and documents given to the page, so they can be put back if
+  // the page re-renders and clears them (see guard below).
+  let filled = null;
+  // Fields the user changed themselves (trusted events). Their values are never restored.
+  const touched = new Set();
+  const GUARD_MS = 90000;
+  const GUARD_POLL_MS = 1000;
+
+  document.addEventListener('input', noteUser, true);
+  document.addEventListener('change', noteUser, true);
+  // Events the extension's own fill causes. A script's click() on a checkbox or radio makes
+  // the browser fire a trusted change event, so isTrusted alone cannot tell them apart.
+  let filling = 0;
+  async function quietly(fn) {
+    filling += 1;
+    try { return await fn(); } finally { filling -= 1; }
+  }
+  function noteUser(e) {
+    if (filling || !e.isTrusted || !e.target || !e.target.getAttribute) return;
+    const k = e.target.getAttribute(kit.KEY_ATTR);
+    if (k) touched.add(k);
+  }
+
+  const isPanelRecord = (r) => [...r.addedNodes, ...r.removedNodes].length > 0 &&
+    [...r.addedNodes, ...r.removedNodes].every((n) => n.id === 'job-hunter-panel');
+
+  /** The application form as it is now: pages that hydrate late swap the node for a new one. */
+  function currentForm() {
+    if (state.form && state.form.isConnected) return state.form;
+    state.form = kit.findApplicationForm(document) || document.body;
+    return state.form;
+  }
+
+  /** Put the panel back if the page removed it (React drops nodes it did not render). */
+  function restorePanel() {
+    if (panel && !panel.host.isConnected) document.documentElement.append(panel.host);
+  }
 
   function send(type, payload) {
     return new Promise((resolve, reject) => {
@@ -29,7 +66,7 @@
   }
 
   function ensurePanel() {
-    if (panel && panel.host.isConnected) return panel;
+    if (panel) { restorePanel(); return panel; }
     panel = new JHPanel({
       run: () => run('manual'),
       markApplied: () => recordApplied('button'),
@@ -55,7 +92,9 @@
         overwrite: settings.overwrite,
       });
       if (result === 'attached') {
-        done.push({ label: f.label, filename: f.document.filename, status: f.document.status });
+        done.push({ label: f.label, filename: f.document.filename, status: f.document.status,
+          cached: { name: f.name, base64: doc.base64, contentType: doc.contentType,
+            filename: f.document.filename } });
       }
     }
     return done;
@@ -72,8 +111,12 @@
         return;
       }
       const settings = status.settings;
-      const form = kit.findApplicationForm(document) || document.body;
-      state.form = form;
+      stopGuard();
+      p.progress('Waiting for the page to finish loading');
+      await kit.waitForSettle(document, { ignore: isPanelRecord });
+      restorePanel();
+      state.form = null;
+      currentForm();
 
       p.progress('Reading the job');
       const job = await send('resolveJob', { page: kit.readJob(document, location.href) });
@@ -88,13 +131,18 @@
       }
 
       p.progress('Filling the form');
+      let form = currentForm();
       const fields = await kit.readComboOptions(kit.extractFields(form), form);
       const plan = await send('fillPlan', { body: {
         job_id: job.job_id, page_url: location.href, fields, trigger,
         resume_version_id: state.resumeId, cover_letter_id: state.letterId,
         allow_drafts: settings.allowDrafts, general_answers: settings.generalAnswers,
       } });
-      const report = await kit.applyAll(form, plan.values, { overwrite: settings.overwrite });
+      // The page may have re-rendered while the plan was being made.
+      if (!form.isConnected) { form = currentForm(); kit.extractFields(form); }
+      restorePanel();
+      const report = await quietly(() => kit.applyAll(form, plan.values,
+        { overwrite: settings.overwrite }));
       const files = await attachDocuments(form, plan.files, settings);
       kit.markForUser(form, plan.escalations);
       const needs = plan.escalations.filter((e) => e.required || e.sensitive)
@@ -109,6 +157,11 @@
       const general = plan.values.filter((v) => v.source === 'general_answer' &&
         filledNames.has(v.name));
       p.result({ report, files, needs, notes, general, jobId: job.job_id });
+      filled = {
+        values: plan.values.filter((v) => filledNames.has(v.name)),
+        files: files.map((f) => f.cached), escalations: plan.escalations, settings,
+      };
+      startGuard();
     } catch (err) {
       if (err.code === 'automation_paused') {
         p.offer('Automation is paused, so nothing was filled automatically.');
@@ -142,8 +195,64 @@
     form.addEventListener('submit', () => { recordApplied('submit'); }, { capture: true });
   }
 
+  // ---- guard: put answers back when the page clears them --------------------------------
+  //
+  // Some job boards (Greenhouse's newer boards among them) hydrate or re-render the form
+  // seconds after it appears, which swaps every field for an empty one. For a while after a
+  // fill, check the form and refill only fields that are empty again, never ones the user
+  // changed. Files are re-attached from the copy already downloaded.
+
+  let guardTimer = null;
+  let guardUntil = 0;
+  let guardBusy = false;
+
+  function startGuard() {
+    guardUntil = Date.now() + GUARD_MS;
+    clearInterval(guardTimer);
+    guardTimer = setInterval(checkGuard, GUARD_POLL_MS);
+  }
+
+  function stopGuard() {
+    clearInterval(guardTimer);
+    guardTimer = null;
+    filled = null;
+  }
+
+  async function checkGuard() {
+    if (!filled || guardBusy || running) return;
+    if (Date.now() > guardUntil || state.recorded) { stopGuard(); return; }
+    guardBusy = true;
+    try {
+      restorePanel();
+      const form = currentForm();
+      kit.extractFields(form); // tags fields the page just rendered
+      const lost = kit.clearedValues(form, filled.values, touched);
+      const lostFiles = filled.files.filter((f) => !touched.has(f.name) &&
+        kit.fileCleared(form, f.name));
+      if (!lost.length && !lostFiles.length) return;
+      const report = await quietly(async () => {
+        const r = await kit.applyAll(form, lost, { overwrite: false });
+        for (const f of lostFiles) kit.attachFile(form, f.name, { ...f, overwrite: false });
+        return r;
+      });
+      kit.markForUser(form, filled.escalations);
+      watchSubmit(form, filled.settings);
+      const back = report.filter((r) => r.result === 'filled').length + lostFiles.length;
+      if (back && panel) panel.restored(back);
+      guardUntil = Math.max(guardUntil, Date.now() + 30000);
+    } catch (err) {
+      console.warn('Job-Hunter: could not restore answers', err);
+    } finally {
+      guardBusy = false;
+    }
+  }
+
   async function maybeStart() {
-    if (location.href === lastUrl) return;
+    restorePanel();
+    // Same page, but the form we worked on is gone and nothing is guarding it: the page
+    // re-rendered it before a fill could finish, so start again.
+    const replaced = state.form && !state.form.isConnected && !running && !guardTimer;
+    if (location.href === lastUrl && !replaced) return;
     const form = kit.findApplicationForm(document);
     if (!form) return;
     lastUrl = location.href;
