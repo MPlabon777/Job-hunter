@@ -9,8 +9,15 @@ Forms live at /{board}/jobs/{job_id}. The job id prefix picks a behaviour:
     error-*      submitting fails with a server error
     slow-*       submitting takes ~8 s (lets tests lose the response and verify later)
     custom-*     adds a required free-text question no saved answer covers
-    remix-*      dropdowns are custom widgets like Greenhouse's new job boards (react-select
-                 markup: an input with role=combobox, options rendered only when opened)
+    remix-*      laid out like Greenhouse's new job boards: dropdowns are react-select style
+                 widgets (an input with role=combobox, options rendered only when opened, no
+                 aria-controls), the form sits in one page-wide "container", the phone field
+                 has a country picker whose ~240 [role=option] entries are always in the DOM,
+                 and race/ethnicity offers only finer categories ("South Asian", ...)
+    hydrate-*    behaves like a server-rendered React page: shortly after load, and again
+                 soon after the form is first filled, the form is swapped for a fresh empty
+                 copy and nodes the page did not render are dropped (as React hydration
+                 does), so anything filled or inserted too early is lost
     closed-*     the posting is closed
     anything     a standard form with common screening and voluntary EEO questions
 
@@ -68,7 +75,7 @@ def _combo(label: str, name: str, options: list[str], required: bool = False) ->
     req = ' aria-required="true"' if required else ""
     star = ' <span class="req">*</span>' if required else ""
     data = html.escape(json.dumps(options))
-    return (f'<div class="select__container" data-options="{data}">'
+    return (f'<div class="select" data-options="{data}">'
             f'<label id="{name}-label" for="{name}">{label}{star}</label>'
             '<div class="select-shell"><div class="select__control">'
             '<div class="select__value-container"><div class="select__placeholder">Select...'
@@ -82,7 +89,7 @@ def _combo(label: str, name: str, options: list[str], required: bool = False) ->
 COMBO_JS = """<script>
 // A small stand-in for react-select: opens on mousedown or ArrowDown, filters as you type,
 // selects on click, closes on Escape or blur.
-document.querySelectorAll('.select__container').forEach((box, n) => {
+document.querySelectorAll('[data-options]').forEach((box, n) => {
   const all = JSON.parse(box.dataset.options);
   const input = box.querySelector('input[role=combobox]');
   const hidden = box.querySelector('input[type=hidden]');
@@ -113,7 +120,7 @@ document.querySelectorAll('.select__container').forEach((box, n) => {
       list.append(opt);
     });
     menu.append(list); box.append(menu);
-    input.setAttribute('aria-expanded', 'true'); input.setAttribute('aria-controls', list.id);
+    input.setAttribute('aria-expanded', 'true');
   };
   control.addEventListener('mousedown', (e) => { if (e.button === 0) { input.focus(); open(); } });
   input.addEventListener('keydown', (e) => {
@@ -124,6 +131,63 @@ document.querySelectorAll('.select__container').forEach((box, n) => {
   input.addEventListener('blur', () => setTimeout(close, 0));
 });
 </script>"""
+
+
+# Simulated hydration. The form is captured as the server sent it; "hydrating" swaps the
+# live form for that pristine copy and removes foreign children of <html> and <body>. It runs
+# once ?hydrate_ms after load (default 1500) and once more 1500 ms after the first input
+# event that follows, which is when an early fill would be wiped. body[data-hydrated] counts.
+HYDRATE_JS = """<script>
+(function () {
+  var form = document.getElementById('application-form');
+  var pristine = form.outerHTML;
+  var htmlKids = Array.prototype.slice.call(document.documentElement.children);
+  var bodyKids = Array.prototype.slice.call(document.body.children);
+  var count = 0, armed = false, rerenders = 0;
+  function hydrate() {
+    Array.prototype.slice.call(document.documentElement.children).forEach(function (n) {
+      if (htmlKids.indexOf(n) < 0) n.remove(); });
+    Array.prototype.slice.call(document.body.children).forEach(function (n) {
+      if (bodyKids.indexOf(n) < 0 && n.tagName !== 'FORM') n.remove(); });
+    var box = document.createElement('div');
+    box.innerHTML = pristine;
+    document.getElementById('application-form').replaceWith(box.firstElementChild);
+    count += 1;
+    document.body.setAttribute('data-hydrated', String(count));
+  }
+  var ms = parseInt(new URLSearchParams(location.search).get('hydrate_ms') || '1500', 10);
+  setTimeout(function () {
+    hydrate();
+    armed = true;
+  }, ms);
+  document.addEventListener('input', function () {
+    if (!armed || rerenders) return;
+    rerenders = 1;
+    setTimeout(hydrate, 1500);
+  }, true);
+})();
+</script>"""
+
+
+# Greenhouse's phone field carries a country picker whose options are always in the page.
+COUNTRIES = ["Afghanistan", "Albania", "Algeria", "Andorra", "Angola", "Argentina", "Armenia",
+             "Australia", "Austria", "Bangladesh", "Belgium", "Brazil", "Canada", "Chile",
+             "China", "Colombia", "Denmark", "Egypt", "France", "Germany", "India", "Japan",
+             "Mexico", "Norway", "Pakistan", "Spain", "Sweden", "United Kingdom",
+             "United States"]
+CODES = ["93", "355", "213", "376", "244", "54", "374", "61", "43", "880", "32", "55", "1",
+         "56", "86", "57", "45", "20", "33", "49", "91", "81", "52", "47", "92", "34", "46",
+         "44", "1"]
+
+
+def _phone_with_country() -> str:
+    items = "".join(f'<li class="iti__country" role="option">{c}+{code}</li>'
+                    for c, code in zip(COUNTRIES, CODES, strict=True))
+    return ('<div class="phone-input"><button type="button" class="iti__selected-flag" '
+            'aria-haspopup="listbox">+1</button>'
+            '<ul class="iti__country-list" role="listbox" '
+            f'style="max-height:0;overflow:hidden;margin:0;padding:0">{items}</ul>'
+            + _field("Phone", "phone", "tel", required=True) + "</div>")
 
 
 def _select(label: str, name: str, options: list[str], required: bool = False) -> str:
@@ -147,7 +211,8 @@ def _radio(legend: str, name: str, options: list[str], required: bool = False) -
 @app.get("/{board}/jobs/{job_id}", response_class=HTMLResponse)
 async def form(board: str, job_id: str, request: Request) -> HTMLResponse:
     company = _company(board)
-    sel = _combo if job_id.startswith("remix-") else _select
+    remix = job_id.startswith("remix-")
+    sel = _combo if remix else _select
     if job_id.startswith("login-") and request.cookies.get("mock_session") != "ok":
         return RedirectResponse(f"/login?next=/{board}/jobs/{job_id}", status_code=302)  # type: ignore[return-value]
     if job_id.startswith("closed-"):
@@ -166,10 +231,11 @@ async def form(board: str, job_id: str, request: Request) -> HTMLResponse:
         f'<p class="job-ref">Job {html.escape(job_id)}</p>',
         f'<form id="application-form" method="post" action="/{board}/jobs/{job_id}/apply" '
         'enctype="multipart/form-data">',
+        '<div class="application--container">' if remix else "",
         _field("First name", "first_name", required=True),
         _field("Last name", "last_name", required=True),
         _field("Email", "email", "email", required=True),
-        _field("Phone", "phone", "tel", required=True),
+        _phone_with_country() if remix else _field("Phone", "phone", "tel", required=True),
         _field("Location (city)", "location"),
         _field("LinkedIn profile", "linkedin", "url"),
         _field("Resume/CV", "resume", "file", required=True, extra=' accept=".pdf,.docx"'),
@@ -193,14 +259,23 @@ async def form(board: str, job_id: str, request: Request) -> HTMLResponse:
         sel("Veteran status", "eeo_veteran", ["I am a protected veteran",
                                                   "I am not a protected veteran",
                                                   "I don't wish to answer"]),
-        "</fieldset>",
     ]
+    if remix:
+        # Only finer categories: a saved "Asian" matches none of them exactly.
+        parts.append(sel("Race/Ethnicity", "eeo_race", ["East Asian", "South Asian",
+                                                        "Southeast Asian", "White",
+                                                        "Black or African American",
+                                                        "I don't wish to answer"]))
+    parts.append("</fieldset>")
     if job_id.startswith("captcha-"):
         parts.append('<div class="g-recaptcha" data-sitekey="mock-site-key"></div>'
                      '<input type="hidden" name="g-recaptcha-response" required>')
-    parts.append('<button type="submit" id="submit_app">Submit application</button></form>')
+    parts.append('<button type="submit" id="submit_app">Submit application</button>')
+    parts.append("</div></form>" if remix else "</form>")
     if job_id.startswith("remix-"):
         parts.append(COMBO_JS)
+    if job_id.startswith("hydrate-"):
+        parts.append(HYDRATE_JS)
     return _page(f"{company} — application", "".join(parts))
 
 

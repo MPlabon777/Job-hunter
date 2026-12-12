@@ -306,11 +306,29 @@
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  const CONTROLS = 'input:not([type="hidden"]), select, textarea, [role="combobox"]';
+
+  /**
+   * The dropdown's own wrapper: a known react-select class, or else the largest ancestor that
+   * holds no other form control. Never a page-wide "container", which would also hold other
+   * questions and, on Greenhouse, the phone field's list of ~240 countries.
+   */
   function comboBox(el) {
-    return el.closest('.select__container, [class*="select__container"], ' +
-      '[class*="select-shell"], [data-provides="select"]') ||
-      el.closest('[class*="container"]') || el.parentElement;
+    const known = el.closest('.select__container, [class*="select__container"], ' +
+      '[data-provides="select"]');
+    if (known && known.querySelectorAll(CONTROLS).length === 1) return known;
+    let box = el.parentElement;
+    while (box && box.parentElement && box.parentElement.tagName !== 'FORM' &&
+           box.parentElement.tagName !== 'BODY' &&
+           box.parentElement.querySelectorAll(CONTROLS).length === 1) {
+      box = box.parentElement;
+    }
+    return box;
   }
+
+  // The options already on the page before a dropdown was opened (other dropdowns, the phone
+  // field's country list). The opened dropdown's options are the ones that appear after.
+  const optionsBefore = new WeakMap();
 
   function comboOptions(el) {
     const doc = el.ownerDocument;
@@ -323,8 +341,14 @@
         if (opts.length) return opts;
       }
     }
+    const before = optionsBefore.get(el);
+    if (before) {
+      const fresh = [...doc.querySelectorAll('[role="option"]')].filter((o) => !before.has(o));
+      if (fresh.length) return fresh;
+    }
     const box = comboBox(el);
-    const local = box ? [...box.querySelectorAll('[role="option"], [class*="__option"]')] : [];
+    const local = box ? [...box.querySelectorAll('[role="option"], [class*="__option"]')]
+      .filter((o) => isVisible(o)) : [];
     if (local.length) return local;
     // Menus portalled to <body>: the only open listbox on the page.
     const lists = [...doc.querySelectorAll('[role="listbox"]')].filter((l) => isVisible(l));
@@ -343,6 +367,7 @@
   }
 
   async function openCombo(el) {
+    optionsBefore.set(el, new Set(el.ownerDocument.querySelectorAll('[role="option"]')));
     el.focus();
     key(el, 'ArrowDown');
     await sleep(60);
@@ -381,25 +406,29 @@
     return v ? clean(v.textContent) : '';
   }
 
-  function pick(options, wanted) {
+  /**
+   * The option for a wanted value: the same text, or (for search-as-you-type lists like
+   * cities) the one option that starts with it. Never an option that merely contains it, and
+   * for sensitive questions only the same text: "Male" must not become "Cisgender male".
+   */
+  function pick(options, wanted, strict) {
     const w = norm(wanted);
     const exact = options.filter((o) => norm(o.textContent) === w);
     if (exact.length) return exact[0];
+    if (strict) return null;
     const starts = options.filter((o) => norm(o.textContent).startsWith(w));
-    if (starts.length === 1) return starts[0];
-    const has = options.filter((o) => norm(o.textContent).includes(w));
-    return has.length === 1 ? has[0] : null;
+    return starts.length === 1 ? starts[0] : null;
   }
 
   /** Choose a value in a custom dropdown the way a person would, then check it took. */
-  async function fillCombobox(el, value, overwrite) {
+  async function fillCombobox(el, value, overwrite, strict) {
     if (!overwrite && comboSelected(el)) return 'kept';
-    let option = pick(await openCombo(el), value);
+    let option = pick(await openCombo(el), value, strict);
     if (!option) {
       // Search-as-you-type dropdowns (cities, schools) list matches only after typing.
       setNativeValue(el, value);
       await sleep(400);
-      option = pick(comboOptions(el), value);
+      option = pick(comboOptions(el), value, strict);
     }
     if (!option) { await closeCombo(el); return 'no_option'; }
     mouse(option, 'mousedown');
@@ -418,7 +447,7 @@
       if (r.result !== 'custom') continue;
       const el = find(root, r.name)[0];
       const v = values.find((x) => x.name === r.name);
-      r.result = await fillCombobox(el, v.value, !!(opts && opts.overwrite));
+      r.result = await fillCombobox(el, v.value, !!(opts && opts.overwrite), !!v.sensitive);
     }
     return report;
   }
@@ -493,6 +522,78 @@
     }
   }
 
+  // ---- pages that load late ---------------------------------------------------------------
+
+  /**
+   * Wait until the page has finished loading and its DOM has stopped changing for quietMs,
+   * or until maxMs has passed. Single-page apps (React, Remix, Next) often render the form
+   * from the server first and then hydrate it, which can replace every node, and with them
+   * anything filled in or inserted before. Records for which ignore(record) is true do not count.
+   */
+  function waitForSettle(doc, opts) {
+    const d = doc || document;
+    const o = { quietMs: 1200, maxMs: 15000, ignore: null, ...opts };
+    const view = d.defaultView;
+    return new Promise((resolve) => {
+      const started = Date.now();
+      let quiet = null;
+      let done = false;
+      const finish = (why) => {
+        if (done) return;
+        done = true;
+        observer.disconnect();
+        clearTimeout(quiet);
+        clearTimeout(cap);
+        view.removeEventListener('load', arm);
+        resolve({ settled: why === 'quiet', waitedMs: Date.now() - started });
+      };
+      const arm = () => {
+        clearTimeout(quiet);
+        if (d.readyState === 'complete') quiet = setTimeout(() => finish('quiet'), o.quietMs);
+      };
+      const observer = new view.MutationObserver((records) => {
+        if (o.ignore && records.every((r) => o.ignore(r))) return;
+        arm();
+      });
+      observer.observe(d.documentElement, { childList: true, subtree: true });
+      view.addEventListener('load', arm);
+      const cap = setTimeout(() => finish('timeout'), o.maxMs);
+      arm();
+    });
+  }
+
+  /**
+   * Which of the values filled earlier are no longer in the form: the page re-rendered and
+   * cleared them, or replaced the field with a fresh one. Only empty fields count, so an
+   * answer the user changed is never "restored"; skip names the user touched.
+   */
+  function clearedValues(root, values, skip) {
+    const out = [];
+    for (const v of values || []) {
+      if (skip && skip.has(v.name)) continue;
+      const els = find(root, v.name);
+      if (!els.length) continue;
+      const el = els[0];
+      if (isCombobox(el)) { if (!comboSelected(el)) out.push(v); continue; }
+      const kind = kindOf(el);
+      if (kind === 'radio') { if (!els.some((r) => r.checked)) out.push(v); continue; }
+      if (kind === 'checkbox') {
+        const want = /^(yes|y|true|1|checked|agree)$/i.test(clean(v.value));
+        if (el.checked !== want) out.push(v);
+        continue;
+      }
+      if (kind === 'file' || kind === 'password' || kind === 'hidden') continue;
+      if (!clean(el.value)) out.push(v);
+    }
+    return out;
+  }
+
+  /** Whether a file input that was given a document has lost it. */
+  function fileCleared(root, key) {
+    const el = find(root, key)[0];
+    return !!el && kindOf(el) === 'file' && !(el.files && el.files.length);
+  }
+
   function base64ToBytes(b64) {
     const bin = atob(b64);
     const bytes = new Uint8Array(bin.length);
@@ -537,5 +638,6 @@
   return {
     KEY_ATTR, extractFields, findApplicationForm, hasCaptcha, readJob, companyFromUrl,
     applyValues, applyAll, readComboOptions, isCombobox, attachFile, markForUser, labelFor,
+    waitForSettle, clearedValues, fileCleared,
   };
 });

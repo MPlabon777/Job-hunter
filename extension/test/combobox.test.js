@@ -47,7 +47,7 @@ test('fills custom dropdowns by clicking the matching option, and checks it took
   assert.equal(hidden('q_work_auth'), 'Yes');
   assert.equal(hidden('eeo_veteran'), 'I am not a protected veteran');
   assert.equal(hidden('eeo_gender'), '');
-  assert.equal(doc.querySelector('#q_work_auth').closest('.select__container')
+  assert.equal(doc.querySelector('#q_work_auth').closest('[data-options]')
     .querySelector('.select__single-value').textContent, 'Yes');
   assert.equal(doc.querySelectorAll('.select__menu').length, 0);
 
@@ -63,4 +63,38 @@ test('custom dropdowns that need the user are outlined on their visible control'
   kit.extractFields(form);
   kit.markForUser(form, [{ name: 'q_work_auth', reason: 'x' }]);
   assert.equal(doc.querySelector('.select__control').getAttribute('data-jh-needs-you'), '1');
+});
+
+test('options come from the opened dropdown, not the phone field\'s country list', async () => {
+  const doc = load();
+  // As on Greenhouse: ~240 country entries are [role=option] elements on the page all along,
+  // the form sits in one page-wide "container", and the input names no listbox.
+  assert.ok(doc.querySelectorAll('.iti__country[role=option]').length > 20);
+  assert.equal(doc.querySelector('#q_work_auth').getAttribute('aria-controls'), null);
+  const form = kit.findApplicationForm(doc);
+  const fields = await kit.readComboOptions(kit.extractFields(form), form);
+  const byName = Object.fromEntries(fields.map((f) => [f.name, f]));
+  assert.deepEqual(byName.q_work_auth.options, ['Yes', 'No']);
+  assert.ok(fields.every((f) => !f.options.some((o) => /\+\d+$/.test(o))),
+    'no country entries in any options');
+  const report = await kit.applyAll(form, [
+    { name: 'q_work_auth', label: 'Work authorization', value: 'Yes' }]);
+  assert.equal(report[0].result, 'filled');
+});
+
+test('a sensitive answer is never matched to a finer choice', async () => {
+  const doc = load();
+  const form = kit.findApplicationForm(doc);
+  kit.extractFields(form);
+  const report = await kit.applyAll(form, [
+    { name: 'eeo_race', label: 'Race/Ethnicity', value: 'Asian', sensitive: true },
+    { name: 'eeo_gender', label: 'Gender', value: 'Male', sensitive: true },
+  ]);
+  assert.deepEqual(Object.fromEntries(report.map((r) => [r.name, r.result])),
+    { eeo_race: 'no_option', eeo_gender: 'filled' });
+  assert.equal(doc.querySelector('input[type=hidden][name=eeo_race]').value, '');
+  // Even when not marked sensitive, a value only contained in options is not guessed.
+  const loose = await kit.applyAll(form, [
+    { name: 'eeo_race', label: 'Race/Ethnicity', value: 'Asian' }]);
+  assert.equal(loose[0].result, 'no_option');
 });

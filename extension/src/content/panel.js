@@ -152,6 +152,14 @@
           el('button', { class: 'b', onclick: () => this.actions.run() }, 'Try again')) : null);
     }
 
+    /** The page cleared some answers by re-rendering, and they were put back. */
+    restored(n) {
+      if (this.restoredEl) this.restoredEl.remove();
+      this.restoredEl = el('div', { class: 'status', 'data-jh-restored': String(n) },
+        `The page reloaded the form, so ${n} ${n === 1 ? 'answer was' : 'answers were'} put back.`);
+      this.bodyEl.append(this.restoredEl);
+    }
+
     result(r) {
       const filled = r.report.filter((x) => x.result === 'filled');
       const kept = r.report.filter((x) => x.result === 'kept');

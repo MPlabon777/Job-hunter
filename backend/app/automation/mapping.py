@@ -149,8 +149,20 @@ YES = {"yes", "y", "true", "1"}
 NO = {"no", "n", "false", "0"}
 
 
-def fit_option(answer: str, options: list[str]) -> str | None:
-    """Return the option that the saved answer selects, or None if none clearly does."""
+def preferences(answer: str) -> list[str]:
+    """A saved answer may list choices in order of preference, most specific first:
+    "South Asian | Asian" picks "South Asian" where a form offers it, else "Asian"."""
+    return [p.strip() for p in answer.split("|") if p.strip()]
+
+
+def fit_option(answer: str, options: list[str], strict: bool = False) -> str | None:
+    """Return the option that the saved answer selects, or None if none clearly does.
+
+    strict is for self-identification and other sensitive questions: an option that is a finer
+    category than the saved answer ("Cisgender male" for "Male", "South Asian" or "Asian
+    Indian" for "Asian") is never chosen; those are left for the user. Only the same words,
+    optionally followed by a clarification ("Asian (Not Hispanic or Latino)"), match.
+    """
     norm = answer.strip().lower()
     for o in options:
         if o.strip().lower() == norm:
@@ -161,6 +173,8 @@ def fit_option(answer: str, options: list[str]) -> str | None:
         if len(hits) == 1:
             return hits[0]
     starts = [o for o in options if o.strip().lower().startswith(norm) and len(norm) >= 3]
+    if strict:
+        starts = [o for o in starts if FINER.match(o.strip()[len(norm):]) is None]
     if len(starts) == 1:
         return starts[0]
     # A negative answer ("No", "I am not a protected veteran") picks the one negative option,
@@ -172,6 +186,9 @@ def fit_option(answer: str, options: list[str]) -> str | None:
     return None
 
 
+# What may follow the saved answer in an option without making it a finer category: nothing
+# word-like, so "Asian (Not Hispanic or Latino)" or "Male / Man" pass and "Asian Indian" fails.
+FINER = re.compile(r"^\s*[\w]", re.I)
 NEGATIVE = re.compile(r"^(no\b|not\b|none\b|i am not\b|i'm not\b|i do not\b|i don.?t\b)|"
                       r"\b(not|don.?t|do not)\b", re.I)
 DECLINE = re.compile(r"decline|don.?t (wish|want)|do not (wish|want)|prefer not|rather not|"
@@ -229,7 +246,15 @@ def map_fields(fields: list[FormField], ctx: MappingContext) -> MappingResult:
         if sensitive:
             saved = _find_answer(f, key, ctx.answers)
             if saved and saved.reuse_allowed:
-                value = fit_option(saved.answer, f.options) if f.options else saved.answer
+                prefs = preferences(saved.answer)
+                if f.options:
+                    # The most specific answer the form offers ("South Asian | Asian").
+                    value = next((v for p in prefs
+                                  if (v := fit_option(p, f.options, strict=True))), None)
+                elif f.kind in ("select", "radio"):
+                    value = None  # choices could not be read; never type an answer into one
+                else:
+                    value = prefs[0] if prefs else None
                 if value:
                     fill(value, "saved_answer", saved.key, sensitive=True)
                     continue

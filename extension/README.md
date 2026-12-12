@@ -72,7 +72,19 @@ click into a field it covers.
 
 Custom dropdowns built as ARIA comboboxes, such as the react-select questions on Greenhouse's
 newer boards, are opened and the matching option is clicked; the extension then checks that the
-choice took. Other custom widgets it cannot operate show up in the panel as questions for you.
+choice took. Options are read from the list that opens, never from other lists already on the
+page (such as the phone field's country picker). Other custom widgets it cannot operate show up
+in the panel as questions for you.
+
+Pages that load in stages (server-rendered React, as on Greenhouse's newer boards) can swap the
+whole form for an empty copy after it appears. The extension waits for the page to stop
+changing before it fills, and for 90 seconds after a fill (longer while the page keeps
+re-rendering) it puts back answers and documents the page cleared, and the panel if the page
+removed it. Fields you changed yourself are never put back.
+
+Self-identification answers are matched exactly: a saved "Male" never becomes "Cisgender male",
+and "Asian" never becomes "South Asian". To prefer a more specific answer with a fallback, save
+them in order separated by `|`, for example `South Asian | Asian`.
 
 ## Security notes
 

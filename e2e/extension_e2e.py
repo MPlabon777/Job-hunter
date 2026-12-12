@@ -109,8 +109,9 @@ def run(shots: Path | None) -> None:
         # Voluntary self-identification answers, saved to the user's own profile.
         popup.get_by_label("Gender").fill("Male")
         popup.get_by_label("Veteran status").fill("I am not a protected veteran")
+        popup.get_by_label("Race / ethnicity").fill("South Asian | Asian")
         popup.get_by_role("button", name="Save answers").click()
-        expect(popup.get_by_text("Saved 2 answers.")).to_be_visible()
+        expect(popup.get_by_text("Saved 3 answers.")).to_be_visible()
         popup.close()
 
         # Open an application form: the extension fills it on its own.
@@ -212,13 +213,39 @@ def run(shots: Path | None) -> None:
         assert values["q_work_auth"] == "Yes", values
         assert values["eeo_gender"] == "Male", values
         assert values["eeo_veteran"] == "I am not a protected veteran", values
-        expect(remix.locator(".select__single-value")).to_have_count(3)
+        # The more specific saved preference is offered here, so it is used.
+        assert values["eeo_race"] == "South Asian", values
+        expect(remix.locator(".select__single-value")).to_have_count(4)
         expect(remix.locator(".select__menu")).to_have_count(0)
         remix.get_by_label("No").last.check()
         remix.locator("#submit_app").click()
         expect(remix.get_by_text("Thank you for applying!")).to_be_visible()
         sub = httpx.get(f"{ATS}/api/submissions").json()[-1]
         assert sub["fields"]["q_work_auth"] == "Yes", sub
+
+        # A page that hydrates late (server-rendered React): it swaps the form for an empty
+        # copy after load and again after the first fill, and drops the panel each time.
+        hyd = ctx.new_page()
+        hyd.goto(f"{ATS}/acme-robotics/jobs/hydrate-{int(time.time())}")
+        hpanel = hyd.locator("#job-hunter-panel")
+        expect(hpanel.get_by_text("Review the page, then submit it yourself")).to_be_visible(
+            timeout=60000)
+        expect(hyd.locator("body[data-hydrated='2']")).to_be_attached(timeout=20000)
+        expect(hpanel.get_by_text("The page reloaded the form")).to_be_visible(timeout=10000)
+        expect(hyd.locator("#first_name")).to_have_value("Jane", timeout=10000)
+        expect(hyd.locator("#email")).not_to_have_value("")
+        expect(hyd.locator("#q_work_auth")).to_have_value("Yes")
+        expect(hyd.locator("input[name=q_sponsorship]:checked")).to_have_count(0)  # for the user
+        expect(hyd.locator("input[name=consent_future]")).to_be_checked()
+        n_files = hyd.evaluate("""() => ['resume', 'cover_letter'].map(
+            n => document.querySelector(`[name=${n}]`).files.length)""")
+        assert n_files == [1, 1], n_files
+        shot(hyd, shots, "07-restored-after-hydration")
+        hyd.get_by_label("No").last.check()
+        hyd.locator("#submit_app").click()
+        expect(hyd.get_by_text("Thank you for applying!")).to_be_visible()
+        sub = httpx.get(f"{ATS}/api/submissions").json()[-1]
+        assert sub["fields"]["first_name"] == "Jane" and sub["files"], sub
         ctx.close()
     print("extension e2e: OK")
 

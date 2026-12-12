@@ -89,3 +89,59 @@ def test_fit_option() -> None:
     assert fit_option("maybe", ["Yes", "No"]) is None
     assert fit_option("I am not", ["I am a protected veteran", "I am not a protected veteran"]) \
         == "I am not a protected veteran"
+
+
+def test_sensitive_answers_never_pick_a_finer_category() -> None:
+    finer_race = ["East Asian", "South Asian", "Southeast Asian", "White",
+                  "I don't wish to answer"]
+    assert fit_option("Asian", finer_race, strict=True) is None
+    assert fit_option("Asian", ["Asian Indian", "White"], strict=True) is None
+    assert fit_option("Male", ["Cisgender male", "Cisgender female", "Non-binary"],
+                      strict=True) is None
+    # The same words, or the same words plus a clarification, still match.
+    assert fit_option("Male", ["Male", "Female"], strict=True) == "Male"
+    assert fit_option("Asian", ["Asian (Not Hispanic or Latino)", "White"],
+                      strict=True) == "Asian (Not Hispanic or Latino)"
+    assert fit_option("Male", ["Male / Man", "Female / Woman"], strict=True) == "Male / Man"
+    assert fit_option("No", ["Yes, I have a disability", "No, I do not have a disability",
+                             "I don't wish to answer"], strict=True) == (
+        "No, I do not have a disability")
+
+
+def test_sensitive_choices_go_to_the_user_when_only_finer_options_exist() -> None:
+    ctx = CTX.model_copy(update={"answers": [
+        SavedAnswer(key="race_ethnicity", question="Race", answer="Asian", sensitive=True,
+                    reuse_allowed=True),
+        SavedAnswer(key="gender", question="Gender", answer="Male", sensitive=True,
+                    reuse_allowed=True)]})
+    r = map_fields([
+        f("race", "Race/Ethnicity", "select", True, ["East Asian", "South Asian", "White"]),
+        f("gender", "Gender", "select", True, ["Cisgender male", "Cisgender female"]),
+        # Choices that could not be read: never type the saved answer into a dropdown.
+        f("gender2", "Gender identity", "select", True, []),
+    ], ctx)
+    assert r.filled == []
+    assert {e.name for e in r.escalations} == {"race", "gender", "gender2"}
+
+
+def test_saved_answer_with_preferences_picks_the_most_specific_offered() -> None:
+    ctx = CTX.model_copy(update={"answers": [
+        SavedAnswer(key="race_ethnicity", question="Race", answer="South Asian | Asian",
+                    sensitive=True, reuse_allowed=True),
+        SavedAnswer(key="gender", question="Gender", answer="Male", sensitive=True,
+                    reuse_allowed=True)]})
+
+    def pick(options: list[str], label: str = "Race/Ethnicity") -> str | None:
+        r = map_fields([f("q", label, "select", True, options)], ctx)
+        return r.filled[0].value if r.filled else None
+
+    assert pick(["East Asian", "South Asian", "Southeast Asian", "White"]) == "South Asian"
+    assert pick(["Asian", "White", "Black or African American"]) == "Asian"
+    assert pick(["Asian (Not Hispanic or Latino)", "White"]) == "Asian (Not Hispanic or Latino)"
+    assert pick(["East Asian", "Southeast Asian", "White"]) is None  # left for the user
+    # Gender: plain "Male" where offered; finer options only if the user saved one.
+    assert pick(["Male", "Female", "Cisgender male"], "Gender") == "Male"
+    assert pick(["Cisgender male", "Transgender male", "Female"], "Gender") is None
+    # A text box gets the first preference.
+    r = map_fields([f("q", "Race/Ethnicity", "text", True)], ctx)
+    assert r.filled[0].value == "South Asian"
