@@ -1,0 +1,101 @@
+# Job-Hunter Autofill (Chrome extension)
+
+Fills job applications in your own browser from your verified Job-Hunter profile, and attaches
+a resume and cover letter tailored to that job. **It never submits.** You review the page and
+click the employer's submit button yourself.
+
+## What it does on an application page
+
+1. Detects the application form (a resume upload or name/email/phone fields; sign-in forms are
+   ignored).
+2. Reads the job from the page (schema.org `JobPosting` data first, then the heading and the
+   ATS URL) and finds it in Job-Hunter, or adds it to your jobs.
+3. Reuses this job's tailored resume and cover letter, or asks Job-Hunter to generate them.
+   They are built from your **verified** facts only, by the same agents and truthfulness checks
+   as the dashboard. New documents are drafts until you approve them in the dashboard.
+4. Fills each field from your profile or from an answer you saved and confirmed. Attaches the
+   documents to the upload fields.
+5. Leaves everything else to you and outlines it in orange: questions without a confirmed
+   answer, sensitive questions (gender, race, veteran or disability status, and so on) unless
+   you marked the saved answer reusable, and CAPTCHAs. Passwords and hidden fields are never
+   touched, and nothing you already typed is overwritten.
+6. Warns you if Job-Hunter already has this job as applied.
+7. When you submit the form, records the application as applied (you can turn this off and use
+   the **I submitted this** button instead).
+
+Automatic filling stops while automation is paused in the dashboard. The **Fill this page now**
+button in the toolbar popup still works, because you clicked it.
+
+## Install (developer mode)
+
+1. Start Job-Hunter (`docker compose up`, see the main README). The API must be reachable, by
+   default at `http://localhost:8000`.
+2. In Chrome, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**
+   and pick this `extension/` folder.
+3. Click the Job-Hunter toolbar button, enter the server address and your Job-Hunter email and
+   password, and sign in. If the server is not on localhost, Chrome asks for access to that
+   address only.
+
+Before the first application, in the dashboard: upload your resume and verify its facts, fill
+in your profile (name, email, phone, links), and save answers to questions you get asked often
+(work authorization, sponsorship, salary expectations...). The extension fills only what is
+there.
+
+## Settings (toolbar popup)
+
+| Setting | Default | |
+|---|---|---|
+| Fill application forms as soon as I open them | on | Off: a small panel offers a **Fill** button instead |
+| Prepare a tailored resume and cover letter for each job | on | Off: only documents that already exist for the job are attached |
+| Attach tailored documents before I approve them | on | Off: only documents you approved in the dashboard are attached |
+| Let AI rephrase documents | on | Off: deterministic documents, no LLM call |
+| Record the application when I submit the form | on | |
+| Replace answers already in the form | off | |
+
+## Where it runs
+
+Automatically on common applicant tracking systems (Greenhouse, Lever, Ashby, Workable,
+Workday, SmartRecruiters, BambooHR, Recruitee, Breezy, Teamtailor, Personio) and on
+`localhost` (the mock ATS used in development). On any other site, open the application and
+click **Fill this page now** in the toolbar popup.
+
+Custom widgets that are not real form controls (some React dropdowns, for example) cannot be
+filled; they show up in the panel as questions for you.
+
+## Security notes
+
+- The extension talks only to your Job-Hunter server, from its service worker. Pages never see
+  your tokens.
+- Sign-in returns a short-lived access token and a rotating refresh token, kept in
+  `chrome.storage.local`. Reusing an old refresh token revokes the whole session. **Sign out**
+  revokes it on the server.
+- Document downloads are limited to Job-Hunter's own resume and cover letter paths.
+- The audit log records each fill with the page's host and counts of fields, never the values.
+
+## Development
+
+```bash
+cd extension
+npm ci
+npm run check   # syntax check of every script
+npm test        # unit tests (jsdom): form reading, filling, API client
+```
+
+End-to-end test in a real Chromium against a running API (:8000) and mock ATS (:8100):
+
+```bash
+cd backend && uv run python ../e2e/extension_e2e.py --shots /tmp/shots
+```
+
+Layout:
+
+```
+manifest.json              Manifest V3
+src/background/api.js      API client (tokens, refresh, errors); also loaded by Node tests
+src/background/service-worker.js   message handlers; the only code that calls the API
+src/content/formkit.js     read the form and the job, fill values, attach files (pure DOM)
+src/content/panel.js       the on-page panel (shadow DOM)
+src/content/content.js     detection and the fill flow
+src/popup/                 sign-in and settings
+test/                      Node unit tests and HTML fixtures
+```

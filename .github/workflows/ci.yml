@@ -57,10 +57,26 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  extension:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+
   e2e:
     # Whole stack in one runner: API, mock ATS and the built dashboard, driven by a browser.
     runs-on: ubuntu-latest
-    needs: [backend, frontend]
+    needs: [backend, frontend, extension]
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -113,6 +129,8 @@ jobs:
           for i in $(seq 1 30); do curl -sf localhost:3000/login > /dev/null && curl -sf localhost:8000/health > /dev/null && break; sleep 2; done
       - name: Browser smoke test
         run: backend/.venv/bin/python e2e/dashboard_smoke.py --shots /tmp/shots
+      - name: Browser extension test
+        run: backend/.venv/bin/python e2e/extension_e2e.py --shots /tmp/shots/extension
       - if: failure()
         uses: actions/upload-artifact@v4
         with:

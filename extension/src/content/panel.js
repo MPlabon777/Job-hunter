@@ -1,0 +1,132 @@
+/*
+ * The small Job-Hunter panel shown on application pages. It lives in a shadow root so the
+ * employer's CSS cannot break it and it cannot break the employer's page.
+ */
+(function (root) {
+  'use strict';
+  if (root.JHPanel) return;
+
+  const CSS = `
+    :host { all: initial; }
+    .box { position: fixed; right: 16px; bottom: 16px; z-index: 2147483646; width: 340px;
+      max-height: 70vh; overflow: auto; background: #fff; color: #111827;
+      font: 13px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      border: 1px solid #e5e7eb; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.18); }
+    .head { display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+      border-bottom: 1px solid #f3f4f6; font-weight: 600; }
+    .head .dot { width: 8px; height: 8px; border-radius: 50%; background: #2563eb; }
+    .head .x { margin-left: auto; background: none; border: 0; font-size: 16px; cursor: pointer;
+      color: #6b7280; }
+    .body { padding: 10px 12px; }
+    .status { color: #374151; }
+    .err { color: #b91c1c; }
+    h4 { margin: 10px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em;
+      color: #6b7280; }
+    ul { margin: 0; padding-left: 16px; }
+    li { margin: 2px 0; }
+    li.need { cursor: pointer; }
+    li.need:hover { text-decoration: underline; }
+    .badge { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 999px;
+      background: #fef3c7; color: #92400e; margin-left: 4px; }
+    .badge.ok { background: #dcfce7; color: #166534; }
+    .note { background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 6px 8px;
+      margin-top: 8px; }
+    .row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+    button.b { border: 1px solid #d1d5db; background: #fff; border-radius: 8px; padding: 5px 10px;
+      cursor: pointer; font: inherit; }
+    button.b.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+    .muted { color: #6b7280; font-size: 12px; margin-top: 8px; }
+  `;
+
+  function el(tag, attrs, ...kids) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k === 'class') n.className = v;
+      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v);
+    }
+    for (const k of kids) if (k != null) n.append(k);
+    return n;
+  }
+
+  class Panel {
+    constructor(actions) {
+      this.actions = actions;
+      this.host = el('div', { id: 'job-hunter-panel' });
+      this.shadow = this.host.attachShadow({ mode: 'open' });
+      this.shadow.append(el('style', {}, CSS));
+      this.box = el('div', { class: 'box', role: 'dialog', 'aria-label': 'Job-Hunter' });
+      this.bodyEl = el('div', { class: 'body' });
+      this.box.append(
+        el('div', { class: 'head' }, el('span', { class: 'dot' }), 'Job-Hunter',
+          el('button', { class: 'x', title: 'Close', 'aria-label': 'Close',
+            onclick: () => this.close() }, '×')),
+        this.bodyEl);
+      this.shadow.append(this.box);
+      document.documentElement.append(this.host);
+    }
+
+    close() { this.host.remove(); if (this.actions.onClose) this.actions.onClose(); }
+
+    _set(...nodes) { this.bodyEl.replaceChildren(...nodes.filter(Boolean)); }
+
+    offer(message) {
+      this._set(el('div', { class: 'status' }, message),
+        el('div', { class: 'row' },
+          el('button', { class: 'b primary', onclick: () => this.actions.run() }, 'Fill this application')));
+    }
+
+    progress(message) {
+      this._set(el('div', { class: 'status', 'aria-live': 'polite' }, `${message}…`));
+    }
+
+    error(message, canRetry = true) {
+      this._set(el('div', { class: 'err' }, message),
+        canRetry ? el('div', { class: 'row' },
+          el('button', { class: 'b', onclick: () => this.actions.run() }, 'Try again')) : null);
+    }
+
+    result(r) {
+      const filled = r.report.filter((x) => x.result === 'filled');
+      const kept = r.report.filter((x) => x.result === 'kept');
+      const parts = [];
+      parts.push(el('div', { class: 'status' },
+        `Filled ${filled.length} field${filled.length === 1 ? '' : 's'}` +
+        (r.files.length ? ` and attached ${r.files.length} document${r.files.length === 1 ? '' : 's'}` : '') +
+        '. Review the page, then submit it yourself.'));
+      if (r.files.length) {
+        parts.push(el('h4', {}, 'Documents'));
+        parts.push(el('ul', {}, ...r.files.map((f) => el('li', {}, `${f.label}: ${f.filename}`,
+          el('span', { class: `badge${f.status === 'approved' ? ' ok' : ''}` },
+            f.status === 'approved' ? 'approved' : 'draft')))));
+      }
+      if (r.needs.length) {
+        parts.push(el('h4', {}, `Needs you (${r.needs.length})`));
+        parts.push(el('ul', {}, ...r.needs.map((n) => el('li', {
+          class: 'need', title: 'Show this field', onclick: () => this.actions.focus(n.name),
+        }, `${n.label || n.name}${n.required ? ' (required)' : ''}: ${n.reason}`))));
+      }
+      if (kept.length) {
+        parts.push(el('div', { class: 'muted' },
+          `Kept what you had typed in ${kept.length} field${kept.length === 1 ? '' : 's'}.`));
+      }
+      for (const n of r.notes) parts.push(el('div', { class: 'note' }, n));
+      const row = el('div', { class: 'row' },
+        el('button', { class: 'b', onclick: () => this.actions.run() }, 'Fill again'),
+        r.jobId ? el('button', { class: 'b', onclick: () => this.actions.markApplied() },
+          'I submitted this') : null,
+        el('button', { class: 'b', onclick: () => this.actions.dashboard() }, 'Dashboard'));
+      parts.push(row);
+      parts.push(el('div', { class: 'muted' }, 'Job-Hunter never submits for you.'));
+      this._set(...parts);
+    }
+
+    info(message) {
+      this._set(el('div', { class: 'status' }, message),
+        el('div', { class: 'row' },
+          el('button', { class: 'b', onclick: () => this.actions.dashboard() }, 'Dashboard')));
+    }
+  }
+
+  root.JHPanel = Panel;
+})(globalThis);

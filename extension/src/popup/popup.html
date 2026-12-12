@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Job-Hunter</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header><span class="dot"></span>Job-Hunter</header>
+
+  <section id="signed-out" hidden>
+    <form id="login-form">
+      <label for="api-base">Job-Hunter server</label>
+      <input id="api-base" type="url" required placeholder="http://localhost:8000">
+      <label for="email">Email</label>
+      <input id="email" type="email" autocomplete="username" required>
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="current-password" required>
+      <button type="submit" class="primary">Sign in</button>
+    </form>
+  </section>
+
+  <section id="signed-in" hidden>
+    <p class="who">Signed in as <strong id="who"></strong></p>
+    <p id="paused" class="warn" hidden>Automation is paused in the dashboard. Pages are not filled
+      automatically; the button below still works.</p>
+    <button id="fill-now" class="primary">Fill this page now</button>
+
+    <fieldset>
+      <legend>Settings</legend>
+      <label class="check"><input type="checkbox" data-setting="autoFill">
+        Fill application forms as soon as I open them</label>
+      <label class="check"><input type="checkbox" data-setting="tailor">
+        Prepare a tailored resume and cover letter for each job</label>
+      <label class="check"><input type="checkbox" data-setting="allowDrafts">
+        Attach tailored documents before I approve them</label>
+      <label class="check"><input type="checkbox" data-setting="useLlm">
+        Let AI rephrase documents (checked against my verified facts)</label>
+      <label class="check"><input type="checkbox" data-setting="recordOnSubmit">
+        Record the application when I submit the form</label>
+      <label class="check"><input type="checkbox" data-setting="overwrite">
+        Replace answers already in the form</label>
+      <label for="dashboard-url">Dashboard</label>
+      <input id="dashboard-url" type="url" data-setting="dashboardUrl">
+    </fieldset>
+    <div class="row">
+      <button id="open-dashboard">Open dashboard</button>
+      <button id="logout">Sign out</button>
+    </div>
+  </section>
+
+  <p id="message" role="status"></p>
+  <p class="fine">Job-Hunter fills forms from your verified profile and never submits for you.</p>
+  <script src="popup.js"></script>
+</body>
+</html>

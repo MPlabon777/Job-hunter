@@ -48,11 +48,18 @@ cd backend && uv run python ../e2e/dashboard_smoke.py --shots /tmp/shots
 # set CHROME_PATH to use an installed Chrome instead of Playwright's Chromium
 ```
 
+## Browser extension
+
+`extension/` is a Chrome extension that fills job applications in your own browser from your
+verified profile and attaches a tailored resume and cover letter. It never submits. See
+[extension/README.md](extension/README.md) to install it.
+
 ## Repository layout
 
 ```
 backend/        FastAPI app, agents, workers, Alembic migrations, tests
 frontend/       Next.js dashboard
+extension/      Chrome extension: autofill with tailored documents
 e2e/            browser smoke tests against a running stack
 infra/          database bootstrap scripts
 docs/           architecture notes and phase reports
