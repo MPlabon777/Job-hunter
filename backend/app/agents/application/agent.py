@@ -480,7 +480,8 @@ async def _submit(deps: ApplyDeps, inp: ApplyInput, data: _Loaded, adapter: ATSA
 
 
 async def apply_status_check(deps: ApplyDeps, user_id: uuid.UUID, app_id: uuid.UUID,
-                             check: StatusCheck, *, allow_negative: bool) -> str:
+                             check: StatusCheck, *, allow_negative: bool,
+                             notify_unknown: bool = True) -> str:
     """Resolve an uncertain submission from a status check. Returns the resulting status."""
     async with await _session(deps, user_id) as session:
         app = await apps.get(session, user_id, app_id)
@@ -497,14 +498,15 @@ async def apply_status_check(deps: ApplyDeps, user_id: uuid.UUID, app_id: uuid.U
             await apps.transition(session, app, S.READY_TO_SUBMIT, ACTOR,
                                   {"reason": "status check found no application",
                                    "detail": check.detail})
-        else:
+        elif notify_unknown:
             notify(session, user_id, "submission_uncertain", "Please confirm a submission",
                    check.detail, f"/applications/{app_id}")
         await session.commit()
         return str(app.status)
 
 
-async def verify_submission(deps: ApplyDeps, user_id: uuid.UUID, app_id: uuid.UUID) -> str:
+async def verify_submission(deps: ApplyDeps, user_id: uuid.UUID, app_id: uuid.UUID, *,
+                            notify_unknown: bool = True) -> str:
     async with await _session(deps, user_id) as session:
         app = await apps.get(session, user_id, app_id)
         if app.status != S.SUBMISSION_UNCERTAIN:
@@ -524,4 +526,5 @@ async def verify_submission(deps: ApplyDeps, user_id: uuid.UUID, app_id: uuid.UU
         return str(S.SUBMISSION_UNCERTAIN)
     check = await adapter.check_status(url, contact or "")
     return await apply_status_check(deps, user_id, app_id, check,
-                                    allow_negative=since is not None and since > UNCERTAIN_GRACE)
+                                    allow_negative=since is not None and since > UNCERTAIN_GRACE,
+                                    notify_unknown=notify_unknown)

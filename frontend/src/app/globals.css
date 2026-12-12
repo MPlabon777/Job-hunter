@@ -182,3 +182,9 @@ a.stat:hover { border-color: var(--brand); text-decoration: none; }
   .topbar { padding: .6rem 1rem; }
 }
 .shot { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; margin-top: .5rem; }
+label.check-block { display: grid; grid-template-columns: auto 1fr; column-gap: .5rem; row-gap: .15rem; align-items: start; font-weight: 500; }
+label.check-block > input { margin-top: .2rem; }
+label.check-block > span { grid-column: 2; font-weight: 400; }
+.h3 { font-size: 1rem; margin: 1.1rem 0 .5rem; }
+.health-dot { display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; margin-right: .35rem; background: var(--muted, #888); }
+.health-ok { background: #1f9d55; } .health-degraded { background: #d69e2e; } .health-failing { background: #e53e3e; }

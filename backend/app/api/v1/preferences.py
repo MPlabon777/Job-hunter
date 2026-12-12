@@ -31,6 +31,9 @@ def _state(p: UserPreferences) -> AutomationState:
         automation_paused=p.automation_paused,
         daily_application_limit=p.daily_application_limit,
         total_application_limit=p.total_application_limit,
+        auto_prepare_applications=p.auto_prepare_applications,
+        auto_approve_documents=p.auto_approve_documents,
+        max_auto_prepare_per_run=p.max_auto_prepare_per_run,
     )
 
 
@@ -65,17 +68,29 @@ async def update_automation(
 ) -> AutomationState:
     prefs = await _prefs(session, user.id)
     before = _state(prefs).model_dump(mode="json")
-    if body.automation_mode == AutomationMode.AUTONOMOUS and (
+    # Expanding what agents may do on their own needs the password again.
+    expands = (
+        (body.automation_mode == AutomationMode.AUTONOMOUS
+         and prefs.automation_mode != AutomationMode.AUTONOMOUS)
+        or (body.auto_approve_documents is True and not prefs.auto_approve_documents)
+    )
+    if expands and (
         not body.current_password or not verify_password(user.password_hash, body.current_password)
     ):
         await audit.record(session, action="automation.autonomous_denied", user_id=user.id,
                            ip=client_ip(request))
         await session.commit()
-        raise AuthError("Enabling autonomous mode requires your current password")
-    for field in ("automation_mode", "daily_application_limit", "total_application_limit"):
+        raise AuthError("Enabling autonomous mode or automatic document approval requires "
+                        "your current password")
+    for field in ("automation_mode", "daily_application_limit", "total_application_limit",
+                  "auto_prepare_applications", "auto_approve_documents",
+                  "max_auto_prepare_per_run"):
         value = getattr(body, field)
         if field in body.model_fields_set:
-            setattr(prefs, field, value)
+            if value is not None or field == "total_application_limit":
+                setattr(prefs, field, value)
+    if prefs.automation_mode != AutomationMode.AUTONOMOUS:
+        prefs.auto_approve_documents = False  # only meaningful in autonomous mode
     await audit.record(session, action="automation.update", user_id=user.id,
                        ip=client_ip(request),
                        details={"before": before, "after": _state(prefs).model_dump(mode="json")})

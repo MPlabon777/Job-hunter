@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import { Card, Empty, ErrorBox, Loading, PageHead, StatusBadge } from "@/components/ui";
 import { useApi } from "@/components/useApi";
 import { dateTime, humanize, timeAgo } from "@/lib/format";
-import type { AgentRun, AgentRunDetail } from "@/lib/types";
+import type { AgentRun, AgentRunDetail, SystemHealth } from "@/lib/types";
 
 const AGENTS = ["search", "filtering", "research", "resume", "cover_letter", "application", "tracking", "notification"];
 
@@ -13,6 +13,45 @@ function duration(r: AgentRun): string {
   if (!r.started_at || !r.finished_at) return "";
   const ms = new Date(r.finished_at).getTime() - new Date(r.started_at).getTime();
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+const WORKER_TEXT: Record<string, string> = {
+  ok: "Background worker is running", stale: "Background worker has not checked in recently",
+  unknown: "No background worker has checked in", inline: "Tasks run inside the API (no separate worker)",
+};
+
+function HealthCard() {
+  const health = useApi<SystemHealth>("/system/health");
+  if (health.error) return <ErrorBox error={health.error} />;
+  if (!health.data) return null;
+  const h = health.data;
+  return (
+    <Card title="System health" actions={<button className="btn btn-s" onClick={() => void health.reload()}>Refresh</button>}>
+      <div className="row gap-s wrap small">
+        <span><span className={`health-dot health-${h.status === "ok" ? "ok" : "degraded"}`} />Overall: {humanize(h.status)}</span>
+        <span>Database: {h.database}</span>
+        <span>Queue (Redis): {h.redis}</span>
+        <span title={h.worker_heartbeat_age_seconds != null ? `Last heartbeat ${Math.round(h.worker_heartbeat_age_seconds)} s ago` : undefined}>{WORKER_TEXT[h.worker] ?? h.worker}</span>
+      </div>
+      {h.agents.length > 0 && (
+        <table className="table small" style={{ marginTop: ".6rem" }}>
+          <thead><tr><th>Agent</th><th>State</th><th>Last success</th><th>Last failure</th><th>24 h ok / failed</th><th>Running</th></tr></thead>
+          <tbody>
+            {h.agents.map((a) => (
+              <tr key={a.agent}>
+                <td>{humanize(a.agent)}</td>
+                <td><span className={`health-dot health-${a.state}`} />{humanize(a.state)}</td>
+                <td className="muted">{a.last_success_at ? timeAgo(a.last_success_at) : "–"}</td>
+                <td className="muted">{a.last_failure_at ? timeAgo(a.last_failure_at) : "–"}</td>
+                <td>{a.successes_24h} / {a.failures_24h}</td>
+                <td>{a.running}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Card>
+  );
 }
 
 function ActivityInner() {
@@ -35,6 +74,7 @@ function ActivityInner() {
           <option value="">All agents</option>
           {AGENTS.map((a) => <option key={a} value={a}>{humanize(a)}</option>)}
         </select>} />
+      <HealthCard />
       <ErrorBox error={runs.error} />
       <div className="grid-2 grid-wide-left">
         <Card>

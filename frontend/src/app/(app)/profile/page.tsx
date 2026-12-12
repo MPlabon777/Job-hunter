@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "@/components/auth";
 import { Badge, Card, Empty, ErrorBox, Loading, Notice, PageHead } from "@/components/ui";
 import { useAction, useApi } from "@/components/useApi";
 import { api, download } from "@/lib/api";
@@ -22,6 +23,7 @@ export default function ProfilePage() {
       <FactsSection />
       <ProfileSection />
       <AnswersSection />
+      <AccountSection />
     </>
   );
 }
@@ -253,6 +255,47 @@ function AnswersSection() {
         <label className="check"><input type="checkbox" checked={form.reuse_allowed} onChange={(e) => setForm({ ...form, reuse_allowed: e.target.checked })} /> Agents may reuse this answer</label>
         <div><button className="btn" disabled={action.busy}>Save answer</button></div>
       </form>
+    </Card>
+  );
+}
+
+function AccountSection() {
+  const action = useAction();
+  const { logout } = useAuth();
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+
+  const remove = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const ok = await action.run(async () => {
+      await api<void>("/account", { method: "DELETE", body: { current_password: password, confirm } });
+      return true;
+    });
+    if (ok) await logout();
+  };
+
+  return (
+    <Card title="Your data">
+      <p className="small muted">Download everything stored about you (profile, facts, documents, applications, history) as JSON, or delete your account.</p>
+      <div className="row gap-s">
+        <button className="btn" disabled={action.busy} onClick={() => void action.run(() => download("/account/export", "job-hunter-export.json"))}>Download my data</button>
+        {!open && <button className="btn btn-danger" onClick={() => setOpen(true)}>Delete account…</button>}
+      </div>
+      {open && (
+        <form className="stack" onSubmit={remove} style={{ marginTop: ".8rem" }}>
+          <Notice tone="warn">This permanently deletes your account, resumes, generated documents, applications and their history. It cannot be undone. Applications already sent to employers are not withdrawn.</Notice>
+          <div className="form-grid">
+            <label>Password<input type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+            <label>Type DELETE to confirm<input value={confirm} onChange={(e) => setConfirm(e.target.value)} /></label>
+          </div>
+          <ErrorBox error={action.error} />
+          <div className="row gap-s">
+            <button className="btn btn-danger" disabled={action.busy || confirm !== "DELETE"}>Delete my account</button>
+            <button type="button" className="btn" onClick={() => { setOpen(false); setPassword(""); setConfirm(""); }}>Cancel</button>
+          </div>
+        </form>
+      )}
     </Card>
   );
 }

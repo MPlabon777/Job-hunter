@@ -30,6 +30,8 @@ os.environ["CELERY_EAGER"] = "true"
 os.environ["MOCK_ATS_BASE_URL"] = "http://mock-ats.test"
 os.environ["OPENAI_API_KEY"] = ""  # agents must work without an LLM; tests inject fakes
 os.environ.setdefault("CHECKPOINT_BACKEND", "postgres")
+os.environ["RATE_LIMIT_BACKEND"] = "memory"
+os.environ.pop("SMTP_HOST", None)
 # Use an installed Chrome when Playwright's own Chromium is not downloaded.
 if os.path.exists("/usr/bin/google-chrome"):
     os.environ.setdefault("BROWSER_EXECUTABLE_PATH", "/usr/bin/google-chrome")
@@ -78,8 +80,10 @@ def clean_tables() -> None:
 
 @pytest.fixture(autouse=True)
 def reset_overrides() -> Any:
+    from app.core.ratelimit import reset_login_limiter
     from app.main import app
 
+    reset_login_limiter()
     yield
     app.dependency_overrides.clear()
 
