@@ -30,6 +30,7 @@ SUBMISSIONS: list[dict[str, Any]] = []
 
 STYLE = """<style>body{font-family:sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem}
 label{display:block;margin:.8rem 0 .2rem}input,select,textarea{width:100%;padding:.4rem}
+input[type=radio],input[type=checkbox]{width:auto;margin-right:.4rem}
 fieldset{margin:1rem 0}.req{color:#b00}</style>"""
 
 
@@ -108,6 +109,8 @@ async def form(board: str, job_id: str, request: Request) -> HTMLResponse:
                "q_sponsorship", ["Yes", "No"], required=True),
         _field("What are your salary expectations?", "q_salary"),
         _field(f"Why do you want to work at {html.escape(company)}?", "q_why", "textarea"),
+        '<label><input type="checkbox" name="consent_future" value="yes"> I agree that my '
+        "details may be kept for future openings</label>",
     ]
     if job_id.startswith("custom-"):
         parts.append(_field("Describe a time you designed a Kafka consumer test harness.",

@@ -56,7 +56,8 @@
     }
     const type = kindOf(el);
     const wrap = el.closest('label');
-    if (wrap && type !== 'radio' && type !== 'checkbox') return textOf(wrap);
+    // A radio's own label is its option text, not the question; a checkbox's is the question.
+    if (wrap && type !== 'radio') return textOf(wrap);
     if (el.getAttribute('aria-label')) return clean(el.getAttribute('aria-label'));
     // Lever-style layouts put the question in a sibling element of the field's container.
     const box = el.closest('.application-question, .application-field, .field, .form-group, ' +
@@ -310,21 +311,15 @@
         const target = els.find((r) => norm(radioLabel(r)) === norm(v.value) ||
           norm(r.value) === norm(v.value));
         if (!target) { report.push({ name: v.name, label: v.label, result: 'no_option' }); continue; }
-        target.checked = true;
-        fire(target, 'click');
-        fire(target, 'input');
-        fire(target, 'change');
-        report.push({ name: v.name, label: v.label, result: 'filled' });
+        setChecked(target, true);
+        report.push({ name: v.name, label: v.label, result: target.checked ? 'filled' : 'failed' });
         continue;
       }
       if (kind === 'checkbox') {
         const want = /^(yes|y|true|1|checked|agree)$/i.test(clean(v.value));
-        if (el.checked !== want) {
-          el.checked = want;
-          fire(el, 'click');
-          fire(el, 'change');
-        }
-        report.push({ name: v.name, label: v.label, result: 'filled' });
+        setChecked(el, want);
+        report.push({ name: v.name, label: v.label,
+          result: el.checked === want ? 'filled' : 'failed' });
         continue;
       }
       if (kind === 'select') {
@@ -343,6 +338,22 @@
       report.push({ name: v.name, label: v.label, result: 'filled' });
     }
     return report;
+  }
+
+  /**
+   * Put a checkbox or radio into the wanted state the way a person would: one real click,
+   * which toggles it and fires click, input and change itself. Never set .checked and then
+   * click: the click toggles it straight back. If the page cancels the click, fall back to
+   * setting the state and announcing the change.
+   */
+  function setChecked(el, want) {
+    if (el.checked === want) return;
+    el.click();
+    if (el.checked !== want) {
+      el.checked = want;
+      fire(el, 'input');
+      fire(el, 'change');
+    }
   }
 
   function base64ToBytes(b64) {

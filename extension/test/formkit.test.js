@@ -165,3 +165,32 @@ test('controls without a name or id get a stable generated key', () => {
   kit.applyValues(form, [{ name: 'jh-1', label: 'Email', value: 'jane@example.com' }]);
   assert.equal(dom.window.document.querySelector('input[type=email]').value, 'jane@example.com');
 });
+
+test('checkboxes and radios end up in the state the plan asks for', () => {
+  const dom = new JSDOM('<form><label>First name<input name="f"></label>' +
+    '<label>Email<input name="e" type="email"></label><label>Phone<input name="p" type="tel"></label>' +
+    '<label><input type="checkbox" name="agree"> I agree to the privacy policy</label>' +
+    '<label><input type="checkbox" name="news" checked> Send me news</label>' +
+    '<fieldset><legend>Relocate?</legend><label><input type="radio" name="r" value="Yes"> Yes</label>' +
+    '<label><input type="radio" name="r" value="No"> No</label></fieldset></form>');
+  const doc = dom.window.document;
+  const form = kit.findApplicationForm(doc);
+  kit.extractFields(form);
+  const changes = [];
+  doc.querySelector('[name=agree]').addEventListener('change', () => changes.push('agree'));
+  const report = kit.applyValues(form, [
+    { name: 'agree', label: 'I agree', value: 'Yes' },
+    { name: 'news', label: 'News', value: 'No' },
+    { name: 'r', label: 'Relocate?', value: 'No' },
+  ]);
+  assert.deepEqual(report.map((r) => r.result), ['filled', 'filled', 'filled']);
+  assert.equal(doc.querySelector('[name=agree]').checked, true);
+  assert.equal(doc.querySelector('[name=news]').checked, false);
+  assert.equal(doc.querySelector('[name=r][value=No]').checked, true);
+  assert.deepEqual(changes, ['agree']); // the page hears about it exactly once
+
+  // Already in the right state: nothing is clicked, so nothing flips back.
+  kit.applyValues(form, [{ name: 'agree', label: 'I agree', value: 'Yes' }]);
+  assert.equal(doc.querySelector('[name=agree]').checked, true);
+  assert.deepEqual(changes, ['agree']);
+});

@@ -36,7 +36,10 @@
       dashboard: () => send('openDashboard', { path: state.jobId ? `/jobs/${state.jobId}` : '' }),
       focus: (name) => {
         const target = document.querySelector(`[${kit.KEY_ATTR}="${CSS.escape(name)}"]`);
-        if (target) { target.scrollIntoView({ block: 'center', behavior: 'smooth' }); target.focus(); }
+        if (target) {
+          target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          target.focus(); // the panel collapses itself if it covers the field
+        }
       },
       onClose: () => { panel = null; },
     });
@@ -95,9 +98,10 @@
       const files = await attachDocuments(form, plan.files, settings);
       kit.markForUser(form, plan.escalations);
       const needs = plan.escalations.filter((e) => e.required || e.sensitive)
-        .concat(report.filter((r) => r.result === 'no_option')
+        .concat(report.filter((r) => r.result === 'no_option' || r.result === 'failed')
           .map((r) => ({ name: r.name, label: r.label, required: true,
-            reason: 'Your saved answer is not one of the choices' })));
+            reason: r.result === 'failed' ? 'The page did not accept the answer; set it yourself'
+              : 'Your saved answer is not one of the choices' })));
       const notes = [...plan.notes];
       if (kit.hasCaptcha(document)) notes.push('This page has a CAPTCHA. Complete it yourself.');
       watchSubmit(form, settings);

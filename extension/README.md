@@ -67,6 +67,9 @@ Workday, SmartRecruiters, BambooHR, Recruitee, Breezy, Teamtailor, Personio) and
 `localhost` (the mock ATS used in development). On any other site, open the application and
 click **Fill this page now** in the toolbar popup.
 
+The panel can be minimized (–) or dragged by its title bar, and it tucks itself away when you
+click into a field it covers.
+
 Custom widgets that are not real form controls (some React dropdowns, for example) cannot be
 filled; they show up in the panel as questions for you.
 
