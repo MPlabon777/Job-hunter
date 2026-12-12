@@ -1,0 +1,56 @@
+"""Application settings, loaded from environment variables (see .env.example).
+
+Secrets are typed as SecretStr so they never appear in reprs or logs.
+"""
+
+from functools import lru_cache
+from typing import Annotated, Literal
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    env: Literal["development", "test", "production"] = "development"
+    log_level: str = "INFO"
+
+    # The app connects as a non-owner role so PostgreSQL row-level security applies.
+    database_url: str = "postgresql+asyncpg://jobhunter_app:jobhunter_app@localhost:5432/jobhunter"
+    # Migrations run as the schema owner.
+    migration_database_url: str = (
+        "postgresql+psycopg://jobhunter:jobhunter@localhost:5432/jobhunter"
+    )
+
+    jwt_secret: SecretStr = Field(..., min_length=32)
+    jwt_algorithm: Literal["HS256"] = "HS256"
+    access_token_ttl_minutes: int = 15
+    refresh_token_ttl_days: int = 14
+    cookie_secure: bool = True
+
+    # Comma-separated Fernet keys; the first encrypts, all decrypt (supports rotation).
+    encryption_keys: SecretStr
+
+    storage_backend: Literal["local", "s3"] = "local"
+    storage_local_path: str = "./data/uploads"
+    s3_endpoint_url: str | None = None
+    s3_bucket: str = "jobhunter-documents"
+    s3_access_key: SecretStr | None = None
+    s3_secret_key: SecretStr | None = None
+    s3_region: str = "us-east-1"
+
+    max_upload_bytes: int = 10 * 1024 * 1024
+    cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _split_origins(cls, v: object) -> object:
+        if isinstance(v, str):
+            return [o.strip() for o in v.split(",") if o.strip()]
+        return v
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()  # type: ignore[call-arg]
