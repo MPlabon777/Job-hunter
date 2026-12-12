@@ -31,7 +31,22 @@ class Company(IdMixin, TimestampMixin, Base):
     domain: Mapped[str | None] = mapped_column(String(255))
     ats_type: Mapped[str | None] = mapped_column(String(50))
     ats_board_token: Mapped[str | None] = mapped_column(String(255))
-    on_watchlist: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # unchecked | ok | invalid (a 404 from the board API)
+    board_status: Mapped[str] = mapped_column(String(20), default="unchecked", nullable=False)
+    board_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class UserWatchlist(TimestampMixin, Base):
+    """Companies whose public job boards a user wants searched."""
+
+    __tablename__ = "user_watchlist"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), primary_key=True
+    )
 
 
 class JobSource(IdMixin, TimestampMixin, Base):

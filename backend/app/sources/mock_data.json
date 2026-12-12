@@ -1,0 +1,22 @@
+[
+  {"id": "nw-101", "company": "Northwind Payments", "token": "northwind", "title": "Senior SDET", "location": "Atlanta, GA (Hybrid)", "employment": "Full-time", "salary": [120000, 150000], "hours_ago": 5,
+   "description": "<p>Northwind Payments is hiring a Senior SDET to own test automation for card processing.</p><h3>What you will do</h3><ul><li>Build and maintain Playwright and Selenium suites in Python</li><li>Design API tests for payment and settlement services with Postman and PyTest</li><li>Run load tests with JMeter and report in Grafana</li><li>Integrate tests into GitHub Actions CI/CD</li></ul><h3>What you bring</h3><ul><li>4+ years of test automation experience</li><li>Fintech or payments experience</li><li>SQL and Docker</li></ul>"},
+  {"id": "ch-202", "company": "Contoso Health", "token": "contoso", "title": "QA Automation Engineer", "location": "Remote - US", "employment": "Full-time", "salary": null, "hours_ago": 30,
+   "description": "<p>Contoso Health builds patient scheduling software.</p><ul><li>Automate web and mobile tests with Cypress and Appium</li><li>Write test plans and manage defects in Jira</li><li>3+ years in QA automation; JavaScript or TypeScript</li><li>Agile/Scrum team</li></ul>"},
+  {"id": "fb-303", "company": "Fabrikam Identity", "token": "fabrikam", "title": "Software Engineer in Test", "location": "Austin, TX", "employment": "Full-time", "salary": [110000, 140000], "hours_ago": 50,
+   "description": "<p>Fabrikam builds digital identity and PKI products.</p><ul><li>Test e-signature and certificate workflows</li><li>Automate REST API tests with REST Assured and Java</li><li>Kubernetes and AWS experience preferred</li><li>5+ years experience</li></ul>"},
+  {"id": "tl-404", "company": "Tailspin Commerce", "token": "tailspin", "title": "Test Automation Engineer (Contract)", "location": "Remote", "employment": "Contract", "salary": null, "hours_ago": 72,
+   "description": "<p>6-month contract.</p><ul><li>Selenium WebDriver with Java and TestNG</li><li>Page Object Model frameworks</li><li>Jenkins pipelines</li></ul>"},
+  {"id": "wg-505", "company": "Woodgrove Bank", "token": "woodgrove", "title": "Quality Engineer, Mobile", "location": "Charlotte, NC (On-site)", "employment": "Full-time", "salary": [95000, 125000], "hours_ago": 120,
+   "description": "<p>Mobile banking quality team.</p><ul><li>iOS and Android testing with Appium and XCUITest</li><li>Accessibility testing (WCAG)</li><li>3+ years experience</li></ul>"},
+  {"id": "ad-606", "company": "Adventure Works", "token": "adventure", "title": "Account Executive", "location": "New York, NY", "employment": "Full-time", "salary": [90000, 110000], "hours_ago": 8,
+   "description": "<p>Sell our platform to mid-market customers. Quota-carrying role.</p>"},
+  {"id": "lc-707", "company": "Litware AI", "token": "litware", "title": "SDET - AI Evaluation", "location": "Remote - US", "employment": "Full-time", "salary": [130000, 165000], "hours_ago": 18,
+   "description": "<p>Help us test LLM features.</p><ul><li>Build evaluation harnesses for generative AI outputs in Python</li><li>Playwright end-to-end tests</li><li>Prompt engineering experience a plus</li><li>4+ years in test automation</li></ul>"},
+  {"id": "pr-808", "company": "Proseware", "token": "proseware", "title": "Senior QA Engineer", "location": "Seattle, WA (Hybrid)", "employment": "Full-time", "salary": null, "hours_ago": 400,
+   "description": "<p>An older posting kept to test freshness rules.</p><ul><li>Manual and automated testing</li><li>Cypress</li></ul>"},
+  {"id": "nw-109", "company": "Northwind Payments", "token": "northwind", "title": "Staff Software Engineer, Payments", "location": "Atlanta, GA (Hybrid)", "employment": "Full-time", "salary": [180000, 220000], "hours_ago": 12,
+   "description": "<p>Design payment APIs in Go and Java. 8+ years building distributed systems.</p>"},
+  {"id": "ct-910", "company": "Coho Logistics", "token": "coho", "title": "QA Automation Engineer II", "location": "Roswell, GA", "employment": "Full-time", "salary": [100000, 120000], "hours_ago": 3,
+   "description": "<p>Coho Logistics automates freight operations.</p><ul><li>Python and PyTest API automation</li><li>Selenium UI tests</li><li>Docker and GitLab CI</li><li>Requires active US work authorization; no sponsorship available</li></ul>"}
+]

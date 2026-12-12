@@ -1,0 +1,8 @@
+[
+  {"id": "7f1c2a3b-0000-4000-8000-000000000001", "text": "QA Automation Engineer", "hostedUrl": "https://jobs.lever.co/examplestream/7f1c2a3b-0000-4000-8000-000000000001",
+   "applyUrl": "https://jobs.lever.co/examplestream/7f1c2a3b-0000-4000-8000-000000000001/apply", "createdAt": 1765440000000,
+   "categories": {"location": "Atlanta, GA", "commitment": "Full-time", "team": "Engineering"}, "workplaceType": "hybrid",
+   "descriptionPlain": "Join our quality team.", "description": "<div>Join our quality team.</div>",
+   "lists": [{"text": "Requirements", "content": "<li>Selenium and Java</li><li>4+ years experience</li>"}],
+   "additionalPlain": "", "salaryRange": {"min": 100000, "max": 130000, "currency": "USD", "interval": "per-year-salary"}}
+]
