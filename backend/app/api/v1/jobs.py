@@ -5,7 +5,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Query, status
 from sqlalchemy import Select, delete, func, or_, select
 
-from app.api.deps import CurrentUser, SessionDep
+from app.api.deps import CurrentUser, LLMDep, SessionDep
 from app.core.config import get_settings
 from app.core.errors import NotFoundError
 from app.db.enums import UserJobStateValue
@@ -123,7 +123,7 @@ async def list_jobs(
     order: Any = {
         "posted": JobPosting.posted_at.desc().nulls_last(),
         "discovered": JobPosting.discovered_at.desc(),
-        "score": func.coalesce(query.selected_columns[4], -1).desc(),
+        "score": func.coalesce(list(query.selected_columns)[-2], -1).desc(),
     }[sort]
     rows = await session.execute(query.order_by(order, JobPosting.id).limit(limit).offset(offset))
     return [_out(tuple(r), now) for r in rows]
@@ -185,15 +185,17 @@ async def exclude_company(company_id: uuid.UUID, user: CurrentUser, session: Ses
 
 @router.post("/searches", response_model=SearchRunOut | dict[str, str],
              status_code=status.HTTP_202_ACCEPTED)
-async def start_search(user: CurrentUser, session: SessionDep) -> SearchRunOut | dict[str, str]:
+async def start_search(
+    user: CurrentUser, session: SessionDep, llm: LLMDep
+) -> SearchRunOut | dict[str, str]:
     """Queue a discovery run, or run it inline when Celery runs eagerly (development)."""
     settings = get_settings()
     if settings.celery_eager:
-        from app.services.discovery import run_discovery
+        from app.agents.orchestrator.discovery_flow import discover_and_score
         from app.sources.registry import build_adapters
 
-        summary = await run_discovery(session, user.id, build_adapters(), trigger="manual")
-        await session.commit()
+        summary = await discover_and_score(session, user.id, build_adapters(), llm,
+                                           trigger="manual")
         run = await session.get(AgentRun, summary.run_id)
         assert run is not None
         return SearchRunOut.model_validate(run, from_attributes=True)

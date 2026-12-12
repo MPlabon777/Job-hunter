@@ -27,7 +27,7 @@ services:
 
   migrate:
     build: ./backend
-    command: ["alembic", "upgrade", "head"]
+    command: ["sh", "-c", "alembic upgrade head && python -m app.agents.orchestrator.checkpoint"]
     env_file: .env
     environment:
       MIGRATION_DATABASE_URL: postgresql+psycopg://jobhunter:jobhunter@postgres:5432/jobhunter
