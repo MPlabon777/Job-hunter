@@ -65,6 +65,7 @@ class Settings(BaseSettings):
         "localhost", "127.0.0.1", "mock-ats", "mock-ats.test"]
     browser_executable_path: str | None = None  # e.g. /usr/bin/google-chrome; else bundled
     browser_headless: bool = True
+    browser_slow_mo_ms: int = Field(default=0, ge=0, le=5000)  # pause between actions (demos)
     browser_timeout_seconds: float = 20.0
     submit_timeout_seconds: float = 30.0
 

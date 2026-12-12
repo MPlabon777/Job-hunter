@@ -8,6 +8,10 @@ import { api, download } from "@/lib/api";
 import { dateTime, factText, humanize, toList } from "@/lib/format";
 import type { Fact, ParseSummary, Profile, Resume, VerifiedAnswer } from "@/lib/types";
 
+const KIND_LABELS: Record<string, string> = {
+  job: "Jobs", bullet: "Experience bullets", skill: "Skills", project: "Projects", education: "Education",
+  certification: "Certifications", language: "Languages", summary: "Summary", metric: "Metrics", contact: "Contact details",
+};
 const KIND_ORDER = ["job", "bullet", "skill", "project", "education", "certification", "language", "summary", "metric", "contact"];
 const PROFILE_FIELDS: [keyof Profile, string][] = [
   ["first_name", "First name"], ["last_name", "Last name"], ["headline", "Headline"],
@@ -152,7 +156,7 @@ function FactsSection() {
       {facts.loading && !facts.data ? <Loading /> : !facts.data?.length ? <Empty title="No facts yet">Upload a resume to extract them.</Empty> : (
         KIND_ORDER.filter((k) => grouped[k]?.length).map((k) => (
           <div key={k} className="fact-group">
-            <h3>{humanize(k)}s <span className="muted">({grouped[k].length})</span></h3>
+            <h3>{KIND_LABELS[k] ?? humanize(k)} <span className="muted">({grouped[k].length})</span></h3>
             <ul className="facts">
               {grouped[k].map((f) => (
                 <li key={f.id} className={`fact fact-${f.status}`}>

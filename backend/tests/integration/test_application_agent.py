@@ -480,3 +480,22 @@ async def test_expired_submission_approval_cannot_be_used(client: httpx.AsyncCli
     assert mock_ats.SUBMISSIONS == []
     app = (await client.get(f"/api/v1/applications/{app_id}", headers=h)).json()
     assert app["status"] == "ready_to_submit"
+
+
+async def test_application_runs_are_recorded_as_finished(client: httpx.AsyncClient,
+                                                         ats_url: str,
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    # Also runs the browser in slow motion, as a visible demo would (headless here).
+    monkeypatch.setattr(get_settings(), "browser_slow_mo_ms", 20)
+    auth = await _user_with_job(client, ats_url, "nw-15")
+    h = auth["headers"]
+    out = await _to_documents_approved(client, auth)
+    assert out["status"] == "awaiting_submission_approval", out
+    app_id = out["application"]["id"]
+    r = await client.post(f"/api/v1/applications/{app_id}/submission/decision", headers=h,
+                          json={"approved": True})
+    assert r.json()["application"]["status"] == "applied"
+    runs = (await client.get("/api/v1/agent-runs?agent=application", headers=h)).json()
+    assert len(runs) == 2  # the form fill and the submission
+    assert {run["status"] for run in runs} == {"succeeded"}
+    assert all(run["finished_at"] for run in runs)

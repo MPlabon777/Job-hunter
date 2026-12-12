@@ -1,4 +1,9 @@
-"""Browser sessions for application automation (Playwright, Chromium, headless)."""
+"""Browser sessions for application automation (Playwright, Chromium).
+
+Headless by default. For a live demo set BROWSER_HEADLESS=false and BROWSER_SLOW_MO_MS (for
+example 400) to watch each step in a visible window; the dashboard proxy timeout must then
+be long enough for the slower run (WEB_PROXY_TIMEOUT_MS).
+"""
 
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -17,6 +22,7 @@ async def chromium_page() -> AsyncIterator[Page]:
         browser = await p.chromium.launch(
             headless=settings.browser_headless,
             executable_path=settings.browser_executable_path or None,
+            slow_mo=settings.browser_slow_mo_ms or None,
         )
         try:
             context = await browser.new_context(accept_downloads=False,

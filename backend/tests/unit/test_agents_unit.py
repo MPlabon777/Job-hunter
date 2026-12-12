@@ -31,3 +31,16 @@ def test_transition_map_is_closed_and_safe() -> None:
     assert producers == {S.SUBMITTING, S.SUBMISSION_UNCERTAIN}
     assert S.SUBMITTING not in USER_SETTABLE and S.READY_TO_SUBMIT not in USER_SETTABLE
     assert TRANSITIONS[S.WITHDRAWN] == set() and TRANSITIONS[S.CLOSED] == set()
+
+
+def test_skill_facts_with_the_same_category_share_one_line() -> None:
+    from app.agents.resume.agent import group_skills
+
+    groups = group_skills([
+        ("f1", "Tools: Claude AI"), ("f2", "Tools: Applitools, claude ai"),
+        ("f3", "Languages: Python, SQL"), ("f4", "tools: GitHub Copilot"), ("f5", "No colon"),
+    ], {"Python"})
+    assert [g["category"] for g in groups] == ["Languages", "Tools"]  # Python matches the job
+    tools = groups[1]
+    assert tools["items"] == ["Claude AI", "Applitools", "GitHub Copilot"]
+    assert tools["fact_ids"] == ["f1", "f2", "f4"]

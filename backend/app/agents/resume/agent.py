@@ -63,6 +63,30 @@ SYSTEM = (
 )
 
 
+
+def group_skills(facts: list[tuple[Any, str]], job_skills: set[str]) -> list[dict[str, Any]]:
+    """Skill facts ("Category: a, b") as resume lines, most job-relevant first. Facts with
+    the same category (e.g. several "Tools: ..." lines) become one line; items are not
+    duplicated, and every source fact ID is kept for traceability."""
+    grouped: dict[str, dict[str, Any]] = {}
+    for fact_id, text in facts:
+        if ":" not in text:
+            continue
+        category, items_text = text.split(":", 1)
+        group = grouped.setdefault(category.strip().lower(), {
+            "category": category.strip(), "items": [], "fact_ids": []})
+        for item in (i.strip() for i in items_text.split(",")):
+            if item and item.lower() not in {x.lower() for x in group["items"]}:
+                group["items"].append(item)
+        group["fact_ids"].append(str(fact_id))
+
+    def relevant(item: str) -> int:
+        return len(set(extract_skills(item)) & job_skills)
+
+    for group in grouped.values():
+        group["items"].sort(key=lambda i: -relevant(i))
+    return sorted(grouped.values(), key=lambda g: -sum(relevant(i) for i in g["items"]))
+
 def _relevance(text: str, job_skills: set[str], job_words: set[str]) -> float:
     skills = set(extract_skills(text))
     direct = len(skills & job_skills)
@@ -94,18 +118,8 @@ def build_content(profile: CandidateProfile, job: JobPosting) -> dict[str, Any]:
             "bullets": [{"text": b.text, "fact_ids": [str(b.id)]} for b in bullets[:limit]],
         })
 
-    skill_groups = []
-    for fact_id in dict.fromkeys(profile.skills.values()):
-        text = profile.fact_texts[fact_id]
-        if ":" not in text:
-            continue
-        category, items_text = text.split(":", 1)
-        items = [i.strip() for i in items_text.split(",") if i.strip()]
-        ranked = sorted(items, key=lambda i: -len(set(extract_skills(i)) & job_skills))
-        score = sum(len(set(extract_skills(i)) & job_skills) for i in items)
-        skill_groups.append(({"category": category.strip(), "items": ranked,
-                              "fact_ids": [str(fact_id)]}, score))
-    skill_groups.sort(key=lambda g: -g[1])
+    skill_groups = group_skills([(fid, profile.fact_texts[fid])
+                                 for fid in dict.fromkeys(profile.skills.values())], job_skills)
 
     projects = sorted(profile.projects,
                       key=lambda p: _relevance(p.text, job_skills, job_words), reverse=True)
@@ -126,7 +140,7 @@ def build_content(profile: CandidateProfile, job: JobPosting) -> dict[str, Any]:
                    "phone": contact("phone"), "linkedin": profile.linkedin_url},
         "summary": {"text": profile.summary or "",
                     "fact_ids": [str(summary_fact)] if summary_fact else []},
-        "skills": [g for g, _ in skill_groups],
+        "skills": skill_groups,
         "experience": experience,
         "projects": project_out,
         "education": [{"fact_id": str(e.id), "degree": e.payload.get("degree"),

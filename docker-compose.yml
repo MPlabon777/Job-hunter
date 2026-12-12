@@ -101,6 +101,7 @@ services:
       context: ./frontend
       args:
         API_URL: http://api:8000
+        WEB_PROXY_TIMEOUT_MS: ${WEB_PROXY_TIMEOUT_MS:-180000}
     ports:
       - "${WEB_HOST_PORT:-3000}:3000"
     depends_on:
