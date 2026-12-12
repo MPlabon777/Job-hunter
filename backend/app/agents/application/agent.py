@@ -16,6 +16,7 @@ Safety properties enforced here (not by prompts):
 """
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import tempfile
@@ -250,10 +251,15 @@ async def run(deps: ApplyDeps, inp: ApplyInput) -> ApplyOutput:
             data.ctx.cover_letter_path = str(path)
             docs[str(path)] = f"cover_letter:{data.cover_letter_id}"
         async with await _session(deps, inp.user_id) as session:
-            async with agent_run(session, inp.user_id, "application",
-                                 thread_id=f"application:{inp.application_id}") as rec:
-                result = await _browse(deps, inp, data, adapter, docs, rec)
-                await session.commit()
+            try:
+                async with agent_run(session, inp.user_id, "application",
+                                     thread_id=f"application:{inp.application_id}") as rec:
+                    result = await _browse(deps, inp, data, adapter, docs, rec)
+            finally:
+                # Commit after agent_run has set the final status (succeeded or failed), so
+                # the activity page never shows a finished run as still running.
+                with contextlib.suppress(Exception):
+                    await session.commit()
         return result
 
 
