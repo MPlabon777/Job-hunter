@@ -9,6 +9,8 @@ Forms live at /{board}/jobs/{job_id}. The job id prefix picks a behaviour:
     error-*      submitting fails with a server error
     slow-*       submitting takes ~8 s (lets tests lose the response and verify later)
     custom-*     adds a required free-text question no saved answer covers
+    remix-*      dropdowns are custom widgets like Greenhouse's new job boards (react-select
+                 markup: an input with role=combobox, options rendered only when opened)
     closed-*     the posting is closed
     anything     a standard form with common screening and voluntary EEO questions
 
@@ -31,7 +33,11 @@ SUBMISSIONS: list[dict[str, Any]] = []
 STYLE = """<style>body{font-family:sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem}
 label{display:block;margin:.8rem 0 .2rem}input,select,textarea{width:100%;padding:.4rem}
 input[type=radio],input[type=checkbox]{width:auto;margin-right:.4rem}
-fieldset{margin:1rem 0}.req{color:#b00}</style>"""
+fieldset{margin:1rem 0}.req{color:#b00}
+.select__control{display:flex;border:1px solid #999;padding:.3rem;cursor:pointer}
+.select__value-container{flex:1;display:flex;gap:.3rem}.select__input{border:0;flex:1}
+.select__menu{border:1px solid #999;background:#fff}.select__option{padding:.3rem}
+.select__option:hover{background:#def}</style>"""
 
 
 def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
@@ -56,6 +62,70 @@ def _field(label: str, name: str, kind: str = "text", required: bool = False,
     return f'<label for="{name}">{label}{star}</label>{control}'
 
 
+def _combo(label: str, name: str, options: list[str], required: bool = False) -> str:
+    """A custom dropdown with react-select's markup, as on Greenhouse's newer boards. The value
+    travels in a hidden input; options exist in the DOM only while the menu is open."""
+    req = ' aria-required="true"' if required else ""
+    star = ' <span class="req">*</span>' if required else ""
+    data = html.escape(json.dumps(options))
+    return (f'<div class="select__container" data-options="{data}">'
+            f'<label id="{name}-label" for="{name}">{label}{star}</label>'
+            '<div class="select-shell"><div class="select__control">'
+            '<div class="select__value-container"><div class="select__placeholder">Select...'
+            f'</div><input id="{name}" class="select__input" role="combobox" type="text" '
+            f'aria-expanded="false" aria-haspopup="true" aria-autocomplete="list"{req} '
+            f'aria-labelledby="{name}-label" autocomplete="off" value=""></div>'
+            '<div class="select__indicators">&#9662;</div></div></div>'
+            f'<input type="hidden" name="{name}" value=""></div>')
+
+
+COMBO_JS = """<script>
+// A small stand-in for react-select: opens on mousedown or ArrowDown, filters as you type,
+// selects on click, closes on Escape or blur.
+document.querySelectorAll('.select__container').forEach((box, n) => {
+  const all = JSON.parse(box.dataset.options);
+  const input = box.querySelector('input[role=combobox]');
+  const hidden = box.querySelector('input[type=hidden]');
+  const control = box.querySelector('.select__control');
+  const values = box.querySelector('.select__value-container');
+  let menu = null;
+  const close = () => { if (menu) { menu.remove(); menu = null; }
+    input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-controls'); };
+  const open = () => {
+    close();
+    menu = document.createElement('div');
+    menu.className = 'select__menu';
+    const list = document.createElement('div');
+    list.className = 'select__menu-list'; list.setAttribute('role', 'listbox');
+    list.id = 'react-select-' + n + '-listbox';
+    const q = input.value.toLowerCase();
+    all.filter((o) => o.toLowerCase().includes(q)).forEach((o) => {
+      const opt = document.createElement('div');
+      opt.className = 'select__option'; opt.setAttribute('role', 'option');
+      opt.textContent = o;
+      opt.addEventListener('mousedown', (e) => e.preventDefault());
+      opt.addEventListener('click', () => {
+        hidden.value = o; input.value = '';
+        values.querySelector('.select__placeholder, .select__single-value')?.remove();
+        const v = document.createElement('div'); v.className = 'select__single-value';
+        v.textContent = o; values.prepend(v); close();
+      });
+      list.append(opt);
+    });
+    menu.append(list); box.append(menu);
+    input.setAttribute('aria-expanded', 'true'); input.setAttribute('aria-controls', list.id);
+  };
+  control.addEventListener('mousedown', (e) => { if (e.button === 0) { input.focus(); open(); } });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') open();
+    if (e.key === 'Escape') close();
+  });
+  input.addEventListener('input', open);
+  input.addEventListener('blur', () => setTimeout(close, 0));
+});
+</script>"""
+
+
 def _select(label: str, name: str, options: list[str], required: bool = False) -> str:
     req = " required" if required else ""
     star = ' <span class="req">*</span>' if required else ""
@@ -77,6 +147,7 @@ def _radio(legend: str, name: str, options: list[str], required: bool = False) -
 @app.get("/{board}/jobs/{job_id}", response_class=HTMLResponse)
 async def form(board: str, job_id: str, request: Request) -> HTMLResponse:
     company = _company(board)
+    sel = _combo if job_id.startswith("remix-") else _select
     if job_id.startswith("login-") and request.cookies.get("mock_session") != "ok":
         return RedirectResponse(f"/login?next=/{board}/jobs/{job_id}", status_code=302)  # type: ignore[return-value]
     if job_id.startswith("closed-"):
@@ -103,7 +174,7 @@ async def form(board: str, job_id: str, request: Request) -> HTMLResponse:
         _field("LinkedIn profile", "linkedin", "url"),
         _field("Resume/CV", "resume", "file", required=True, extra=' accept=".pdf,.docx"'),
         _field("Cover letter", "cover_letter", "file", extra=' accept=".pdf,.docx"'),
-        _select("Are you legally authorized to work in the United States?", "q_work_auth",
+        sel("Are you legally authorized to work in the United States?", "q_work_auth",
                 ["Yes", "No"], required=True),
         _radio("Will you now or in the future require sponsorship for employment visa status?",
                "q_sponsorship", ["Yes", "No"], required=True),
@@ -117,9 +188,9 @@ async def form(board: str, job_id: str, request: Request) -> HTMLResponse:
                             "q_custom", "textarea", required=True))
     parts += [
         "<fieldset><legend>Voluntary self-identification</legend>",
-        _select("Gender", "eeo_gender", ["Male", "Female", "Non-binary",
+        sel("Gender", "eeo_gender", ["Male", "Female", "Non-binary",
                                          "I don't wish to answer"]),
-        _select("Veteran status", "eeo_veteran", ["I am a protected veteran",
+        sel("Veteran status", "eeo_veteran", ["I am a protected veteran",
                                                   "I am not a protected veteran",
                                                   "I don't wish to answer"]),
         "</fieldset>",
@@ -128,6 +199,8 @@ async def form(board: str, job_id: str, request: Request) -> HTMLResponse:
         parts.append('<div class="g-recaptcha" data-sitekey="mock-site-key"></div>'
                      '<input type="hidden" name="g-recaptcha-response" required>')
     parts.append('<button type="submit" id="submit_app">Submit application</button></form>')
+    if job_id.startswith("remix-"):
+        parts.append(COMBO_JS)
     return _page(f"{company} — application", "".join(parts))
 
 

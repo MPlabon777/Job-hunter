@@ -421,3 +421,55 @@ async def test_saved_self_identification_answers_are_used(client: httpx.AsyncCli
     assert values["eeo_veteran"]["value"] == "I am not a protected veteran"
     assert values["eeo_disability"]["value"] == (
         "No, I do not have a disability and have not had one in the past")
+
+
+async def _greenhouse_job(job_id: str = "8329677") -> str:
+    from datetime import UTC, datetime
+
+    from app.db.session import get_sessionmaker
+    from app.services import jobs as job_store
+    from app.sources.base import NormalizedJob
+
+    async with get_sessionmaker()() as session:
+        source = await job_store.get_source(session, "greenhouse")
+        url = f"https://boards.greenhouse.io/robinhood/jobs/{job_id}?t=gh_src=&gh_jid={job_id}"
+        out = await job_store.upsert_job(session, NormalizedJob(
+            source="greenhouse", source_job_id=job_id, company_name="Robinhood",
+            company_board_token="robinhood", title="Senior SDET", location="Menlo Park, CA",
+            description_text=DESCRIPTION, canonical_url=url, apply_url=url,
+            ats_type="greenhouse"), source, datetime.now(UTC))
+        await session.commit()
+        return str(out.posting.id)
+
+
+async def test_greenhouse_pages_match_by_job_id_not_url(client: httpx.AsyncClient) -> None:
+    auth = await register_and_login(client)
+    h = auth["headers"]
+    known = await _greenhouse_job()
+    for url in ("https://job-boards.greenhouse.io/robinhood/jobs/8329677",
+                "https://job-boards.greenhouse.io/robinhood/jobs/8329677?gh_src=abc#app",
+                "https://boards.greenhouse.io/embed/job_app?for=robinhood&token=8329677",
+                "https://robinhood.com/us/en/careers/openings/?gh_jid=8329677"):
+        r = await client.post("/api/v1/extension/jobs/resolve", headers=h, json={
+            "page_url": url, "title": "Scraped title", "company": "Robinhood",
+            "description_text": "scraped page text"})
+        assert r.status_code == 200, r.text
+        assert r.json()["job_id"] == known and r.json()["created"] is False, url
+    # The discovered posting, with its full description, is the one used.
+    detail = (await client.get(f"/api/v1/jobs/{known}", headers=h)).json()
+    assert detail["title"] == "Senior SDET" and detail["source"] == "greenhouse"
+
+
+async def test_unknown_ats_job_is_added_once_whatever_the_url(client: httpx.AsyncClient) -> None:
+    auth = await register_and_login(client)
+    h = auth["headers"]
+    ids = set()
+    for url in ("https://job-boards.greenhouse.io/coinbase/jobs/555",
+                "https://boards.greenhouse.io/coinbase/jobs/555?gh_src=x",
+                "https://jobs.lever.co/acme/0b6a3a5e-1234-4abc-9def-0123456789ab",
+                "https://jobs.lever.co/acme/0b6a3a5e-1234-4abc-9def-0123456789ab/apply"):
+        r = await client.post("/api/v1/extension/jobs/resolve", headers=h, json={
+            "page_url": url, "title": "QA Engineer", "company": "Coinbase"})
+        assert r.status_code == 200, r.text
+        ids.add(r.json()["job_id"])
+    assert len(ids) == 2  # one Greenhouse job, one Lever job

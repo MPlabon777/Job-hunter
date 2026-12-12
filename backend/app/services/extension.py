@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import HttpUrl
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.common.profile import load_profile
@@ -110,7 +110,40 @@ def url_candidates(page_url: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+GREENHOUSE_PATH = re.compile(r"^/(?:embed/job_app/?)?([A-Za-z0-9_-]+)/jobs/(\d+)(?:[/?#]|$)")
+LEVER_PATH = re.compile(r"^/([A-Za-z0-9_.-]+)/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-"
+                        r"[0-9a-f]{12})(?:/|$)", re.I)
+
+
+def ats_job_ref(page_url: str) -> tuple[str, str] | None:
+    """(source kind, the ATS's own job id) for a page on a known ATS, whatever the URL's
+    spelling: boards.greenhouse.io and job-boards.greenhouse.io, tracking parameters, an
+    /apply suffix, or a company careers page carrying ?gh_jid=. These are the same ids the
+    Greenhouse and Lever sources store as source_job_id."""
+    parts = urlsplit(page_url)
+    host = (parts.hostname or "").lower()
+    query = dict(parse_qsl(parts.query))
+    if host == "greenhouse.io" or host.endswith(".greenhouse.io"):
+        m = GREENHOUSE_PATH.match(parts.path)
+        if m:
+            return "greenhouse", m.group(2)
+        token = query.get("token") or query.get("gh_jid")
+        if token and token.isdigit():
+            return "greenhouse", token
+    gh_jid = query.get("gh_jid")
+    if gh_jid and gh_jid.isdigit():  # a careers page embedding a Greenhouse job
+        return "greenhouse", gh_jid
+    if host in ("jobs.lever.co", "jobs.eu.lever.co"):
+        m = LEVER_PATH.match(parts.path)
+        if m:
+            return "lever", m.group(2).lower()
+    return None
+
+
 def page_source_id(page_url: str) -> str:
+    ref = ats_job_ref(page_url)
+    if ref:
+        return f"{ref[0]}:{ref[1]}"  # one posting per ATS job, however the URL is spelled
     return hashlib.sha256(clean_url(page_url).encode()).hexdigest()[:40]
 
 
@@ -137,6 +170,17 @@ async def _canonical(session: AsyncSession, posting: JobPosting) -> JobPosting:
 
 
 async def find_job(session: AsyncSession, page_url: str) -> JobPosting | None:
+    ref = ats_job_ref(page_url)
+    if ref:
+        kind, job_id = ref
+        posting = await session.scalar(
+            select(JobPosting).join(JobSource, JobSource.id == JobPosting.source_id)
+            .where(or_(and_(JobSource.kind == kind, JobPosting.source_job_id == job_id),
+                       and_(JobSource.kind == SOURCE_KIND,
+                            JobPosting.source_job_id == f"{kind}:{job_id}")))
+            .order_by(JobSource.kind == SOURCE_KIND, JobPosting.discovered_at))
+        if posting is not None:
+            return await _canonical(session, posting)
     candidates = url_candidates(page_url)
     rows = (await session.scalars(
         select(JobPosting).where(or_(JobPosting.canonical_url.in_(candidates),
