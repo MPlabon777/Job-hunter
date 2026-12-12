@@ -1,0 +1,34 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv python install 3.12 && uv sync --python 3.12
+      - name: Create roles and test database
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -f ../infra/postgres/01-init.sql
+          psql -h localhost -U postgres -c "CREATE DATABASE jobhunter_test OWNER jobhunter"
+          psql -h localhost -U postgres -d jobhunter_test -c "CREATE EXTENSION citext; CREATE EXTENSION vector; GRANT USAGE ON SCHEMA public TO jobhunter_app; ALTER DEFAULT PRIVILEGES FOR ROLE jobhunter IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO jobhunter_app;"
+      - run: uv run ruff check app tests alembic
+      - run: uv run mypy app
+      - run: uv run pytest -q
