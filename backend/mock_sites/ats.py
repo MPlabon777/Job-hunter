@@ -17,6 +17,7 @@ Submissions are kept in memory; GET /api/applications lets the status checker ve
 
 import asyncio
 import html
+import json
 import secrets
 from datetime import UTC, datetime
 from typing import Any
@@ -79,7 +80,16 @@ async def form(board: str, job_id: str, request: Request) -> HTMLResponse:
         return RedirectResponse(f"/login?next=/{board}/jobs/{job_id}", status_code=302)  # type: ignore[return-value]
     if job_id.startswith("closed-"):
         return _page("Job closed", "<h1>This job is no longer accepting applications</h1>", 410)
+    posting = {"@context": "https://schema.org", "@type": "JobPosting",
+               "title": "Senior SDET", "hiringOrganization": {"@type": "Organization",
+                                                              "name": company},
+               "jobLocation": {"@type": "Place", "address": {"addressLocality": "Remote"}},
+               "description": "<p>Own Playwright and Selenium automation in Python, API tests "
+                              "with Postman, CI/CD with Jenkins, and SQL data checks.</p>"}
     parts = [
+        # Structured data, as many real job pages carry it (the extension reads it).
+        f'<script type="application/ld+json">{json.dumps(posting).replace("</", "<\\/")}'
+        "</script>",
         f"<h1>Apply to {html.escape(company)}</h1>",
         f'<p class="job-ref">Job {html.escape(job_id)}</p>',
         f'<form id="application-form" method="post" action="/{board}/jobs/{job_id}/apply" '

@@ -1,0 +1,181 @@
+"""End-to-end test of the browser extension in a real Chromium, against a running API and the
+mock ATS (never a real employer).
+
+    # API on :8000 and mock ATS on :8100, e.g. `docker compose up` or
+    #   uvicorn app.main:app --port 8000 ; uvicorn mock_sites.ats:app --port 8100
+    cd backend && uv run python ../e2e/extension_e2e.py [--shots DIR]
+
+It registers a fresh user with a verified synthetic resume, signs in through the extension's
+own popup, opens an application form, and checks that the extension:
+  - fills profile fields and saved answers, and attaches a tailored resume and cover letter;
+  - leaves an unanswered question and the voluntary EEO questions for the user;
+  - does not submit anything by itself;
+and that after the user answers and clicks submit, the employer receives the documents and
+Job-Hunter records the application as applied.
+"""
+
+import argparse
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import httpx
+from playwright.sync_api import BrowserContext, Page, expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "backend"))
+from tests.fixtures.resumes import SAMPLE_TEXT_RESUME  # noqa: E402
+
+API = os.environ.get("API_URL", "http://localhost:8000")
+ATS = os.environ.get("ATS_URL", "http://localhost:8100")
+EXTENSION = ROOT / "extension"
+PASSWORD = "correct horse battery staple"
+
+
+def prepare_user(email: str) -> dict[str, str]:
+    with httpx.Client(base_url=API, timeout=60) as c:
+        assert c.post("/api/v1/auth/register", json={"email": email, "password": PASSWORD}
+                      ).status_code == 201
+        token = c.post("/api/v1/auth/login", json={"email": email, "password": PASSWORD}
+                       ).json()["access_token"]
+        h = {"Authorization": f"Bearer {token}"}
+        r = c.post("/api/v1/resumes", headers=h,
+                   files={"file": ("resume.txt", SAMPLE_TEXT_RESUME.encode(), "text/plain")})
+        assert r.status_code == 201, r.text
+        assert c.post(f"/api/v1/resumes/{r.json()['id']}/parse", headers=h).status_code == 200
+        assert c.post("/api/v1/profile/facts/verify-all", headers=h).status_code == 200
+        r = c.patch("/api/v1/profile", headers=h, json={
+            "first_name": "Jane", "last_name": "Tester", "contact_email": email,
+            "phone": "+1 555 0100", "location": "Austin, TX",
+            "linkedin_url": "https://www.linkedin.com/in/jane-tester"})
+        assert r.status_code == 200, r.text
+        r = c.put("/api/v1/profile/answers", headers=h, json={
+            "question_key": "work_authorization",
+            "question_text": "Are you legally authorized to work in the United States?",
+            "answer": "Yes"})
+        assert r.status_code == 200, r.text
+        return h
+
+
+def extension_id(ctx: BrowserContext) -> str:
+    workers = ctx.service_workers or [ctx.wait_for_event("serviceworker", timeout=15000)]
+    return workers[0].url.split("/")[2]
+
+
+def shot(page: Page, shots: Path | None, name: str) -> None:
+    if shots:
+        page.screenshot(path=str(shots / f"{name}.png"), full_page=True)
+
+
+def run(shots: Path | None) -> None:
+    email = f"ext-{int(time.time())}@example.com"
+    headers = prepare_user(email)
+    httpx.post(f"{ATS}/api/reset")
+    job_path = f"/acme-robotics/jobs/ext-{int(time.time())}"
+
+    with sync_playwright() as p:
+        ctx = p.chromium.launch_persistent_context(
+            tempfile.mkdtemp(prefix="jh-ext-"), channel="chromium", headless=True,
+            executable_path=os.environ.get("CHROME_PATH") or None,
+            viewport={"width": 1280, "height": 1000},
+            args=[f"--disable-extensions-except={EXTENSION}", f"--load-extension={EXTENSION}"])
+        ctx.set_default_timeout(30000)
+        ext_id = extension_id(ctx)
+
+        # Sign in through the extension's own popup.
+        popup = ctx.new_page()
+        popup.goto(f"chrome-extension://{ext_id}/src/popup/popup.html")
+        popup.get_by_label("Job-Hunter server").fill(API)
+        popup.get_by_label("Email").fill(email)
+        popup.get_by_label("Password").fill(PASSWORD)
+        popup.get_by_role("button", name="Sign in").click()
+        expect(popup.get_by_text(f"Signed in as {email}")).to_be_visible()
+        expect(popup.get_by_label("Fill application forms as soon as I open them")).to_be_checked()
+        expect(popup.get_by_label("Attach tailored documents before I approve them")
+               ).to_be_checked()
+        popup.get_by_label("Let AI rephrase documents (checked against my verified facts)"
+                           ).uncheck()  # no LLM key in tests: use the deterministic path
+        expect(popup.get_by_text("Saved.")).to_be_visible()
+        popup.close()
+
+        # Open an application form: the extension fills it on its own.
+        page = ctx.new_page()
+        page.goto(f"{ATS}{job_path}")
+        panel = page.locator("#job-hunter-panel")
+        expect(panel.get_by_text("Review the page, then submit it yourself")).to_be_visible(
+            timeout=60000)
+        shot(page, shots, "01-filled-by-extension")
+
+        expect(page.locator("#first_name")).to_have_value("Jane")
+        expect(page.locator("#last_name")).to_have_value("Tester")
+        expect(page.locator("#email")).to_have_value(email)
+        expect(page.locator("#phone")).to_have_value("+1 555 0100")
+        expect(page.locator("#linkedin")).to_have_value(
+            "https://www.linkedin.com/in/jane-tester")
+        expect(page.locator("#q_work_auth")).to_have_value("Yes")
+        files = page.evaluate("""() => ({
+            resume: [...document.querySelector('#resume').files].map(f => [f.name, f.size]),
+            letter: [...document.querySelector('#cover_letter').files].map(f => [f.name, f.size]),
+        })""")
+        assert files["resume"][0][0] == "Jane_Tester_Resume.docx", files
+        assert files["letter"][0][0] == "Jane_Tester_Cover_Letter.docx", files
+        assert files["resume"][0][1] > 1000 and files["letter"][0][1] > 1000, files
+        # Optional questions without a confirmed answer stay empty: nothing is made up.
+        expect(page.locator("#q_why")).to_have_value("")
+        expect(page.locator("#q_salary")).to_have_value("")
+
+        # Left for the user: the sponsorship question (no saved answer) and the EEO questions.
+        expect(panel.get_by_text("Needs you (1)")).to_be_visible()
+        expect(panel.get_by_text("No confirmed answer for this question")).to_be_visible()
+        expect(page.locator("input[name=q_sponsorship]:checked")).to_have_count(0)
+        expect(page.locator("#eeo_gender")).to_have_value("")
+        expect(page.locator("#eeo_veteran")).to_have_value("")
+        assert page.locator("fieldset[data-jh-needs-you]").count() == 1
+        expect(panel.get_by_text("is a draft you have not approved yet").first).to_be_visible()
+
+        # Nothing was submitted by the extension.
+        time.sleep(1)
+        assert httpx.get(f"{ATS}/api/submissions").json() == []
+
+        # The user answers the remaining question and submits.
+        page.get_by_label("No").last.check()
+        page.locator("#submit_app").click()
+        expect(page.get_by_text("Thank you for applying!")).to_be_visible()
+        shot(page, shots, "02-submitted-by-user")
+
+        subs = httpx.get(f"{ATS}/api/submissions").json()
+        assert len(subs) == 1, subs
+        assert subs[0]["files"] == {"resume": "Jane_Tester_Resume.docx",
+                                    "cover_letter": "Jane_Tester_Cover_Letter.docx"}, subs
+        assert subs[0]["fields"]["first_name"] == "Jane"
+        assert subs[0]["fields"]["q_work_auth"] == "Yes"
+        assert subs[0]["fields"]["q_sponsorship"] == "No"
+        assert subs[0]["fields"]["eeo_gender"] == ""
+
+        # Job-Hunter recorded the user's submission.
+        deadline = time.time() + 10
+        apps: list = []
+        while time.time() < deadline:
+            apps = httpx.get(f"{API}/api/v1/applications", headers=headers).json()
+            if apps and apps[0]["status"] == "applied":
+                break
+            time.sleep(0.5)
+        assert apps and apps[0]["status"] == "applied", apps
+
+        # Opening the same job again warns before a second submission.
+        page.goto(f"{ATS}{job_path}")
+        expect(panel.get_by_text("You already applied to this job")).to_be_visible(timeout=60000)
+        shot(page, shots, "03-already-applied-warning")
+        ctx.close()
+    print("extension e2e: OK")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--shots", type=Path)
+    a = ap.parse_args()
+    if a.shots:
+        a.shots.mkdir(parents=True, exist_ok=True)
+    run(a.shots)

@@ -21,7 +21,8 @@ from app.sources.normalize import (
 )
 
 # Lower rank wins when two sources carry the same job: the employer's own feed is canonical.
-SOURCE_RANK = {"greenhouse": 0, "lever": 0, "mock": 0, "adzuna": 1}
+# Pages added from the browser extension never outrank a real source.
+SOURCE_RANK = {"greenhouse": 0, "lever": 0, "mock": 0, "adzuna": 1, "browser_extension": 2}
 DUPLICATE_CONTAINMENT = 0.8
 
 

@@ -14,7 +14,10 @@ from tests.conftest import register_and_login
 from tests.integration.agent_helpers import ready_user
 
 PUBLIC = {("POST", "/api/v1/auth/register"), ("POST", "/api/v1/auth/login"),
-          ("POST", "/api/v1/auth/refresh"), ("POST", "/api/v1/auth/logout")}
+          ("POST", "/api/v1/auth/refresh"), ("POST", "/api/v1/auth/logout"),
+          # The browser extension's sign-in, refresh and sign-out (token in the body).
+          ("POST", "/api/v1/extension/auth/login"), ("POST", "/api/v1/extension/auth/refresh"),
+          ("POST", "/api/v1/extension/auth/logout")}
 PARAM = re.compile(r"\{(\w+)\}")
 BODIES: dict[str, Any] = {
     "decision": {"approved": True}, "edits": {"content": "x" * 60},
