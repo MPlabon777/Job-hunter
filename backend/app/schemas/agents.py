@@ -120,6 +120,7 @@ class ApplicationOut(Orm):
     confirmation: dict[str, Any]
     created_at: datetime
     updated_at: datetime
+    needs_you: bool = False  # waiting on the user (approval, manual step, questions, confirm)
 
 
 class ApplicationDetail(ApplicationOut):

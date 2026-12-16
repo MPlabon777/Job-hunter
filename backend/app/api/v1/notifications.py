@@ -11,11 +11,11 @@ from app.core.errors import NotFoundError
 from app.db.models import (
     AgentRun,
     Application,
-    ApprovalRequest,
     JobMatch,
     Notification,
     UserJobState,
 )
+from app.services import applications as apps
 
 router = APIRouter(tags=["notifications and reports"])
 
@@ -102,9 +102,10 @@ async def summary(user: CurrentUser, session: SessionDep, days: int = 30) -> dic
         "applications_submitted": await session.scalar(
             select(func.count()).select_from(Application)
             .where(Application.user_id == uid, Application.submitted_at >= since)),
+        # Applications waiting on the user, counted exactly as the "Needs you" list shows them.
         "pending_approvals": await session.scalar(
-            select(func.count()).select_from(ApprovalRequest)
-            .where(ApprovalRequest.user_id == uid, ApprovalRequest.status == "pending")),
+            select(func.count()).select_from(Application)
+            .where(Application.user_id == uid, apps.needs_you_clause())),
         "agent_runs_by_status": await grouped(AgentRun.status, AgentRun.user_id == uid,
                                               AgentRun.started_at >= since),
         "agent_runs_by_agent": await grouped(AgentRun.agent, AgentRun.user_id == uid,

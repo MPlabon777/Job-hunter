@@ -32,6 +32,15 @@ class Confirmation(BaseModel):
     rejected: bool = False  # the site showed its own error message: the form was not accepted
 
 
+class PageState(BaseModel):
+    """What the page showed just before the submit click, so a confirmation or error that
+    was already there (a job description that says "thank you for your interest", a hidden
+    error template) is never read as the site's answer."""
+
+    text: str = ""
+    errors: list[str] = []
+
+
 class StatusCheck(BaseModel):
     """Result of asking the ATS whether an application exists. None = cannot tell."""
 
@@ -55,7 +64,9 @@ class ATSAdapter(Protocol):
     async def submit(self, page: Page) -> None: ...
     async def submit_ready(self, page: Page) -> bool: ...
     async def detect_challenge(self, page: Page) -> Blocker | None: ...
-    async def read_confirmation(self, page: Page) -> Confirmation: ...
+    async def snapshot(self, page: Page) -> PageState: ...
+    async def read_confirmation(self, page: Page,
+                                before: PageState | None = None) -> Confirmation: ...
     async def check_status(self, job_url: str, email: str) -> StatusCheck: ...
 
 
@@ -109,8 +120,11 @@ async def page_text(page: Page) -> str:
 def mock_family_match(url: str, family: str) -> bool:
     """Development only: the mock ATS serves look-alikes of each family at /<family>-mock/...
     so adapters can be tested without touching real employers."""
+    settings = get_settings()
+    if settings.env == "production":
+        return False  # never in production: these hosts are the server's own loopback
     parsed = urlparse(url)
-    base = urlparse(get_settings().mock_ats_base_url).hostname
+    base = urlparse(settings.mock_ats_base_url).hostname
     hosts = {base, "mock-ats", "mock-ats.test", "localhost", "127.0.0.1"}
     first = parsed.path.strip("/").split("/", 1)[0]
     return parsed.hostname in hosts and first == f"{family}-mock"
@@ -276,11 +290,48 @@ class LabelDrivenAdapter:
     async def submit(self, page: Page) -> None:
         await (await self.form(page)).locator(self.submit_selector).first.click()
 
-    async def read_confirmation(self, page: Page) -> Confirmation:
+    async def visible_errors(self, page: Page) -> list[str]:
+        """Error messages a person can see now. Hidden templates and empty live regions
+        are not errors."""
+        out: list[str] = []
+        loc = page.locator(self.error_selector)
+        with contextlib.suppress(Exception):  # mid-navigation: nothing readable yet
+            for i in range(min(await loc.count(), 20)):
+                el = loc.nth(i)
+                if await el.is_visible():
+                    text = (await el.inner_text()).strip()
+                    if text:
+                        out.append(text[:300])
+        return out
+
+    async def snapshot(self, page: Page) -> PageState:
+        return PageState(text=await page_text(page), errors=await self.visible_errors(page))
+
+    def _count(self, text: str) -> int:
+        return sum(1 for _ in self.confirmation_text.finditer(text))
+
+    async def read_confirmation(self, page: Page,
+                                before: PageState | None = None) -> Confirmation:
+        """Wait for the site's answer to the submit click. Only what is new since the click
+        counts: a confirmation phrase must appear more often than before, and an error must
+        be visible and not have been on screen before."""
+        before = before or PageState()
+        baseline = self._count(before.text)
+
+        async def new_errors() -> list[str]:
+            return [e for e in await self.visible_errors(page) if e not in before.errors]
+
         body = await page_text(page)
         waited = 0
-        while not self.confirmation_text.search(body) and waited < self.confirmation_wait_ms:
-            if await page.locator(self.error_selector).count():
+        steady = 0  # polls in a row that showed the same new error
+        last: list[str] = []
+        while self._count(body) <= baseline and waited < self.confirmation_wait_ms:
+            errors = await new_errors()
+            # A transient alert ("Submitting...") is not an answer: stop early only once
+            # the same error has stayed on screen for about a second.
+            steady = steady + 1 if errors and errors == last else 0
+            last = errors
+            if steady >= 4:
                 break
             await page.wait_for_timeout(250)
             waited += 250
@@ -288,12 +339,11 @@ class LabelDrivenAdapter:
         reference = None
         if self.reference_selector and await page.locator(self.reference_selector).count():
             reference = (await page.locator(self.reference_selector).first.inner_text()).strip()
-        if self.confirmation_text.search(body):
+        if self._count(body) > baseline:
             return Confirmation(confirmed=True, reference=reference, url=page.url,
                                 message=body[:300])
-        error = None
-        if await page.locator(self.error_selector).count():
-            error = (await page.locator(self.error_selector).first.inner_text()).strip()[:300]
+        errors = await new_errors()
+        error = errors[0] if errors else None
         return Confirmation(confirmed=False, url=page.url, error=error or body[:300],
                             rejected=bool(error))
 

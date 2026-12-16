@@ -14,14 +14,36 @@ from app.services.facts import verified_facts
 from app.sources.normalize import extract_skills
 
 INDUSTRY_KEYWORDS: dict[str, list[str]] = {
-    "fintech": ["fintech", "payment", "payments", "banking", "bank", "financial", "settlement",
-                "card processing", "transaction"],
-    "healthcare": ["healthcare", "health", "patient", "clinical", "medical"],
-    "identity": ["identity", "pki", "e-sign", "esign", "certificate", "kyc", "passport"],
-    "ecommerce": ["ecommerce", "e-commerce", "retail", "commerce", "marketplace", "pos"],
-    "ai": ["llm", "generative ai", "machine learning", "ai-powered", "artificial intelligence"],
+    "fintech": ["fintech", "payment", "payments", "banking", "financial services",
+                "settlement", "card processing", "lending", "neobank"],
+    "healthcare": ["healthcare", "health care", "healthtech", "patient", "patients",
+                   "clinical", "medical", "hospital"],
+    "identity": ["identity verification", "pki", "e-sign", "esign", "digital signature",
+                 "kyc", "passport"],
+    "ecommerce": ["ecommerce", "e-commerce", "retail", "online store", "marketplace",
+                  "point of sale", "POS"],
+    "ai": ["llm", "llms", "generative ai", "machine learning", "ai-powered",
+           "artificial intelligence"],
     "logistics": ["logistics", "freight", "shipping", "supply chain"],
 }
+# Whole words only ("pos" is not "Postman" or "position"). All-caps entries match only in
+# capitals.
+_INDUSTRY_PATTERNS = {
+    name: re.compile("|".join(
+        (r"(?<![\w-])" + re.escape(w) + r"(?![\w-])") if w.isupper()
+        else (r"(?i:(?<![\w-])" + re.escape(w) + r"(?![\w-]))") for w in words))
+    for name, words in INDUSTRY_KEYWORDS.items()
+}
+# Benefits and equal-opportunity text says nothing about the employer's domain ("health
+# insurance", "financial wellness").
+_BOILERPLATE = re.compile(r"insurance|401\(?k|benefits|paid time off|\bpto\b|wellness|"
+                          r"equal opportunity|parental leave|stipend|reimburse", re.I)
+
+
+def industries_in(text: str, *, posting: bool = False) -> set[str]:
+    if posting:
+        text = "\n".join(line for line in text.splitlines() if not _BOILERPLATE.search(line))
+    return {name for name, pattern in _INDUSTRY_PATTERNS.items() if pattern.search(text)}
 
 
 class FactRef(BaseModel):
@@ -43,6 +65,7 @@ class CandidateProfile(BaseModel):
     portfolio_url: str | None = None
     summary: str | None = None
     skills: dict[str, uuid.UUID] = Field(default_factory=dict)  # skill name -> fact id
+    skill_fact_ids: list[uuid.UUID] = Field(default_factory=list)  # "Category: a, b" facts
     years_experience: float = 0.0
     jobs: list[FactRef] = Field(default_factory=list)
     bullets: list[FactRef] = Field(default_factory=list)
@@ -152,6 +175,7 @@ async def load_profile(session: AsyncSession, user_id: uuid.UUID) -> CandidatePr
             case FactKind.LANGUAGE:
                 cp.languages.append(ref)
             case FactKind.SKILL:
+                cp.skill_fact_ids.append(fact.id)
                 for item in fact.payload.get("items", []):
                     for skill in extract_skills(item) or [item]:
                         cp.skills.setdefault(skill, fact.id)
@@ -165,7 +189,5 @@ async def load_profile(session: AsyncSession, user_id: uuid.UUID) -> CandidatePr
             cp.skills.setdefault(skill, fact.id)
 
     cp.years_experience = years_from_jobs([j.payload for j in cp.jobs])
-    blob = " ".join(corpus).lower()
-    cp.industries = {name for name, words in INDUSTRY_KEYWORDS.items()
-                     if any(w in blob for w in words)}
+    cp.industries = industries_in(" ".join(corpus))
     return cp

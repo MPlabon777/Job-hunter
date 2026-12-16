@@ -17,13 +17,16 @@ default and is switched on per user.
      (same company, title and location), the same title at the same company in another
      location, or a job you dismissed;
    - in autonomous mode, only jobs whose form it can fill and submit without you signing
-     in (see "Supported application forms" below).
+     in, whose form has been checked on a live site, and whose site the server may submit to
+     (`LIVE_SUBMISSION_ENABLED`); see "Supported application forms" below.
 3. **Top up to the daily limit.** The **daily application limit** is the day's target and its
    cap. A run prepares at most "most applications per run", and never more than the limit
-   minus what today already used: applications submitted today plus those still on their
-   way. A job that stops early (closed posting, unsupported form, low score after a fresh
-   look) does not use up the day, so the next run picks another one. The limit is checked
-   again at the moment of every submission.
+   minus what today already used: applications submitted today plus those that reached a
+   later step today (waiting for approval, ready, submitting). A job that stops early
+   (closed posting, unsupported form, low score after a fresh look, a CAPTCHA or question
+   handed to you) does not use up the day, and nothing left waiting from an earlier day
+   blocks today, so the next run picks another one. The limit is checked again at the
+   moment of every submission. Days are UTC days (they start at 00:00 UTC).
 4. **Prepare and submit.** The orchestrator tailors the resume and cover letter from
    verified facts only, fills the employer form, and in autonomous mode submits it. It stops
    and notifies you instead of guessing when it meets a CAPTCHA, a sign-in wall or a
@@ -65,20 +68,26 @@ Dashboard:
 
 ## Supported application forms
 
-| System | Submits on its own | Checked against |
-|---|---|---|
-| Greenhouse | yes | its public form structure |
-| Lever | yes | a live Lever form (Dec 2026) |
-| Ashby | yes | a live Ashby form (Dec 2026) |
-| Workable | yes | a live Workable form (Dec 2026) |
-| SmartRecruiters (two-step forms) | yes | a live SmartRecruiters form (Dec 2026) |
-| BambooHR | yes | its usual public structure, not yet a live form |
-| Jobvite (multi-page forms) | yes | its usual public structure, not yet a live form |
+| System | Found by the search | Submits on its own | Checked against |
+|---|---|---|---|
+| Greenhouse | yes (companies on your watchlist) | yes | its public form structure |
+| Lever | yes (companies on your watchlist) | yes | a live Lever form (Dec 2026) |
+| Ashby | no: import through the extension | yes | a live Ashby form (Dec 2026) |
+| Workable | no: import through the extension | yes | a live Workable form (Dec 2026) |
+| SmartRecruiters (two-step forms) | no: import through the extension | yes | a live SmartRecruiters form (Dec 2026) |
+| BambooHR | no: import through the extension | assisted only, until one supervised live submission works | its usual public structure, not yet a live form |
+| Jobvite (multi-page forms) | no: import through the extension | assisted only, until one supervised live submission works | its usual public structure, not yet a live form |
 | iCIMS | only guest forms on the employer's own page, in assisted mode | its usual structure |
 | Workday, Oracle Taleo | no: they need a candidate account | |
 
 Every system is tested end to end against a look-alike test site (`backend/mock_sites/
 ats_families.py`). None has yet submitted to a real employer: watch the first live day.
+
+The search finds Greenhouse and Lever jobs for the companies on your watchlist, and Adzuna
+jobs when Adzuna keys are set. Adzuna listings link to Adzuna, not to the employer's form,
+so the autopilot does not prepare them; open them from the Jobs page and apply with the
+extension. Jobs on the other systems reach the autopilot when you import them with the
+extension.
 
 CAPTCHAs: invisible, score-based checks (invisible reCAPTCHA, invisible hCaptcha, Cloudflare
 Turnstile when it shows nothing) are left to run as they do for anyone. When a site shows a

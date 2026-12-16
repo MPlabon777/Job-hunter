@@ -55,7 +55,10 @@ SKILL_TAXONOMY: dict[str, list[str]] = {
     "Test Automation": ["test automation", "automated testing", "automation framework"],
     "Manual Testing": ["manual testing", "exploratory testing"],
     "Grafana": ["grafana"],
-    "AI Testing": ["llm", "generative ai", "ai testing", "machine learning"],
+    # Testing AI systems, not AI in general: "machine learning exposure" or "LLM-powered
+    # product" in a posting is not a requirement to test LLMs.
+    "AI Testing": ["ai testing", "llm testing", "llm evaluation", "testing llms",
+                   "testing ai", "model evaluation"],
 }
 _SKILL_PATTERNS = {
     skill: re.compile(r"(?<![\w#.])(?:" + "|".join(re.escape(a) for a in aliases) + r")(?![\w#])",
@@ -174,11 +177,46 @@ def extract_salary(text: str | None) -> tuple[Decimal | None, Decimal | None]:
     return low, high
 
 
+# "3+ years of experience", "3-5 years of professional QA experience", "5 years' hands-on
+# experience". The word "experience" must follow within a few words, so "founded 12 years
+# ago" or "after 1 year of service" are not requirements.
+EXPERIENCE_YEARS = re.compile(
+    r"(\d{1,2})\s*\+?\s*(?:(?:-|–|to)\s*(\d{1,2})\s*\+?\s*)?years?'?\s+"
+    r"(?:of\s+)?(?:[\w/+#.-]+\s+){0,4}?experience", re.I)
+# Headings and lines that introduce optional skills.
+OPTIONAL_HEADING = re.compile(
+    r"^\W*(nice[ -]to[ -]haves?|preferred( qualifications| skills)?|bonus( points)?|"
+    r"good[ -]to[ -]have|pluses|a plus|extra credit|desired( qualifications| skills)?)\b",
+    re.I)
+OPTIONAL_INLINE = re.compile(r"\b(nice[ -]to[ -]have|is a plus|are a plus|a bonus|"
+                             r"preferred but not required|bonus points)\b", re.I)
+SECTION_HEADING = re.compile(
+    r"^\W*(requirements|required|qualifications|what you.ll (do|bring|need)|responsibilities|"
+    r"about (you|us|the role)|who you are|benefits|perks|what we offer|minimum qualifications|"
+    r"basic qualifications|must[ -]haves?)\b", re.I)
+
+
 def experience_requirement(text: str | None) -> str | None:
+    """The lowest years-of-experience requirement the text states, as written."""
     if not text:
         return None
-    m = re.search(r"(\d{1,2})\+?\s*(?:-|–|to)?\s*(\d{1,2})?\+?\s*years?", text, re.I)
-    return m.group(0) if m else None
+    found = [(int(m.group(1)), m.group(0)) for m in EXPERIENCE_YEARS.finditer(text)]
+    return min(found)[1] if found else None
+
+
+def required_text(text: str | None) -> str:
+    """The posting without its nice-to-have sections and lines, for required skills."""
+    out: list[str] = []
+    optional = False
+    for line in (text or "").splitlines():
+        if OPTIONAL_HEADING.search(line):
+            optional = True
+            continue
+        if SECTION_HEADING.search(line):
+            optional = False
+        if not optional and not OPTIONAL_INLINE.search(line):
+            out.append(line)
+    return "\n".join(out)
 
 
 def parse_timestamp(value: str | int | float | None) -> datetime | None:
@@ -198,11 +236,17 @@ def title_matches(title: str, wanted: list[str]) -> bool:
     """True if every significant word of any wanted title appears in the job title."""
     if not wanted:
         return True
-    have = set(normalize_title(title).split())
+    def norm(t: str) -> str:
+        # Spelled-out and short forms of the same title compare equal.
+        t = normalize_title(t)
+        t = re.sub(r"\bquality assurance\b", "qa", t)
+        return re.sub(r"\bsoftware development engineer in test\b", "sdet", t)
+
+    have = set(norm(title).split())
     stop = {"and", "of", "the", "a", "in", "for", "i", "ii", "iii", "senior", "junior", "lead",
             "staff", "principal"}
     for want in wanted:
-        words = [w for w in normalize_title(want).split() if w not in stop]
+        words = [w for w in norm(want).split() if w not in stop]
         if words and all(w in have for w in words):
             return True
     return False

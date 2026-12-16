@@ -96,3 +96,22 @@ async def test_local_storage_encrypts_files_at_rest(tmp_path) -> None:  # type: 
     on_disk = (tmp_path / "users/a/cv.txt").read_bytes()
     assert b"PLAINTEXT-RESUME" not in on_disk
     assert await store.get("users/a/cv.txt") == b"PLAINTEXT-RESUME"
+
+
+def test_settings_refuse_placeholder_and_malformed_secrets() -> None:
+    import pytest
+    from cryptography.fernet import Fernet
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    good = {"jwt_secret": "s" * 48, "encryption_keys": Fernet.generate_key().decode()}
+    Settings(**good)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError, match="ENCRYPTION_KEYS"):
+        Settings(**{**good, "encryption_keys": "change-me"})  # type: ignore[arg-type]
+    with pytest.raises(ValidationError, match="JWT_SECRET"):
+        Settings(**{**good,  # type: ignore[arg-type]
+                    "jwt_secret": "change-me-to-a-long-random-string-of-at-least-32-chars"})
+    # Rotation: several valid keys pass.
+    Settings(**{**good, "encryption_keys": ",".join(  # type: ignore[arg-type]
+        Fernet.generate_key().decode() for _ in range(2))})

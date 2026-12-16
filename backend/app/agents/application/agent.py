@@ -28,7 +28,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import and_, delete, exists, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agents.base import agent_run
@@ -185,7 +185,13 @@ async def _limit_problem(session: AsyncSession, user_id: uuid.UUID, app_id: uuid
     today = await session.scalar(select(func.count()).select_from(Application).where(
         Application.user_id == user_id, Application.id != app_id,
         or_(Application.submitted_at >= start,
-            Application.status.in_([S.SUBMITTING, S.SUBMISSION_UNCERTAIN]))))
+            Application.status == S.SUBMITTING,
+            # An unconfirmed submission may have gone through: it counts against the day it
+            # happened, not against every day until someone confirms it.
+            and_(Application.status == S.SUBMISSION_UNCERTAIN,
+                 exists().where(ApplicationEvent.application_id == Application.id,
+                                ApplicationEvent.to_status == S.SUBMISSION_UNCERTAIN,
+                                ApplicationEvent.created_at >= start)))))
     if (today or 0) >= daily:
         return f"Daily application limit reached ({daily})"
     if total is not None:
@@ -445,15 +451,55 @@ async def _changed(deps: ApplyDeps, inp: ApplyInput) -> ApplyOutput:
 
 async def _submit(deps: ApplyDeps, inp: ApplyInput, data: _Loaded, adapter: ATSAdapter,
                   page: Any, digest: str, shot_key: str, rec: Any) -> ApplyOutput:
-    settings = get_settings()
     async with await _session(deps, inp.user_id) as session:
-        app = await apps.get(session, inp.user_id, inp.application_id)
-        if app.status != S.READY_TO_SUBMIT:
-            return ApplyOutput(outcome="not_allowed", detail=f"Application is {app.status}")
+        # One submitter per user at a time, and one per application: the advisory lock
+        # serialises the limit check across this user's workers, and the row lock makes a
+        # second run that read READY_TO_SUBMIT earlier wait here and then see SUBMITTING.
+        await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+                              {"k": f"submit:{inp.user_id}"})
+        app = await session.scalar(
+            select(Application).where(Application.id == inp.application_id,
+                                      Application.user_id == inp.user_id)
+            .with_for_update().execution_options(populate_existing=True))
+        if app is None or app.status != S.READY_TO_SUBMIT:
+            return ApplyOutput(outcome="not_allowed",
+                               detail=f"Application is {app.status if app else 'gone'}")
+        # The user may have paused automation or left autonomous mode while the form was
+        # being filled: read the switches again right before the click.
+        prefs = await session.get(UserPreferences, inp.user_id, populate_existing=True)
+        if prefs is None or prefs.automation_paused:
+            rec.log("Automation was paused while the form was filled; not submitting",
+                    level="warning")
+            return ApplyOutput(outcome="not_allowed", detail="Automation is paused")
+        if prefs.automation_mode == AutomationMode.RESEARCH_ONLY:
+            return ApplyOutput(outcome="not_allowed",
+                               detail="Research-only mode never submits applications")
+        limit_problem = await _limit_problem(session, inp.user_id, inp.application_id,
+                                             prefs.daily_application_limit,
+                                             prefs.total_application_limit)
+        if limit_problem:
+            return ApplyOutput(outcome="limit_reached", detail=limit_problem)
         await apps.transition(session, app, S.SUBMITTING, ACTOR,
                               {"preview_hash": digest, "url": data.apply_url,
                                "screenshot_key": shot_key})
         await session.commit()  # durable BEFORE the click: a crash now is never retried blindly
+
+    try:
+        return await _click_and_record(deps, inp, data, adapter, page, digest, rec)
+    except Exception as exc:  # anything after the commit: the click may have gone through
+        log.warning("application.after_click_failed", application_id=str(inp.application_id),
+                    error=type(exc).__name__)
+        rec.log("Something failed after the submit click; the result is unknown",
+                level="error", error=type(exc).__name__)
+        return ApplyOutput(outcome="uncertain", detail=(
+            f"Something failed after the submit click ({type(exc).__name__}). The application "
+            "may have been sent, so it will not be submitted again until it is verified."))
+
+
+async def _click_and_record(deps: ApplyDeps, inp: ApplyInput, data: _Loaded,
+                            adapter: ATSAdapter, page: Any, digest: str,
+                            rec: Any) -> ApplyOutput:
+    settings = get_settings()
 
     status_code: int | None = None
     confirmation = None
@@ -477,12 +523,15 @@ async def _submit(deps: ApplyDeps, inp: ApplyInput, data: _Loaded, adapter: ATSA
         return bool(r.request.method == "POST" and urlparse(r.url).hostname == form_host
                     and (pattern is None or pattern.search(r.url)))
 
+    # What the page already shows, so only the site's answer to the click is read as one.
+    before = await adapter.snapshot(page)
+
     async def click_and_read() -> tuple[int, Any]:
         async with page.expect_response(is_submission, timeout=limit * 1000) as resp:
             await adapter.submit(page)
         code = (await resp.value).status
         await page.wait_for_load_state("domcontentloaded", timeout=limit * 1000)
-        return code, await adapter.read_confirmation(page)
+        return code, await adapter.read_confirmation(page, before)
 
     page.on("request", on_request)
     try:
@@ -524,10 +573,13 @@ async def _submit(deps: ApplyDeps, inp: ApplyInput, data: _Loaded, adapter: ATSA
             await session.commit()
             return ApplyOutput(outcome="applied", detail="Application submitted",
                                confirmation=info, preview_hash=digest)
-        # A 4xx answer, or an answer after which the page shows the site's own error message
-        # (single-page apps reply 200 with an error), means the form was not accepted.
-        if status_code is not None and (400 <= status_code < 500 or (
-                confirmation is not None and confirmation.rejected)):
+        # The site's own error message, newly on screen after the answer (single-page apps
+        # reply 200 with an error), means the form was not accepted. A bare 4xx counts only
+        # when it answers the adapter's known submission request: without one, the POST
+        # seen may have been telemetry or autosave while the real one went through.
+        rejected = confirmation is not None and confirmation.rejected
+        if status_code is not None and (rejected or (
+                pattern is not None and 400 <= status_code < 500)):
             detail = (confirmation.error if confirmation else None) or f"HTTP {status_code}"
             await apps.transition(session, app, S.FAILED, ACTOR,
                                   {"http_status": status_code, "error": detail[:300]})

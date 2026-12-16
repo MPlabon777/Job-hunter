@@ -20,8 +20,11 @@ class MockATSAdapter(LabelDrivenAdapter):
         r"thank you for applying|already applied", re.I)
 
     def matches(self, url: str) -> bool:
+        settings = get_settings()
+        if settings.env == "production":
+            return False  # development and test only: these hosts are loopback addresses
         host = urlparse(url).hostname or ""
-        base = urlparse(get_settings().mock_ats_base_url).hostname
+        base = urlparse(settings.mock_ats_base_url).hostname
         return host in {base, "mock-ats", "mock-ats.test", "localhost", "127.0.0.1"}
 
     async def verify_destination(self, page: Page, expected_url: str) -> str | None:

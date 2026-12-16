@@ -50,6 +50,10 @@ export function SubmissionPanel({ app, onChange }: { app: ApplicationDetail; onC
     if (r) { setMessage(done); await onChange(); }
   };
 
+  const lastFailure = [...app.events].reverse().find((e) => e.to_status === "failed");
+  const failure = lastFailure ? String(lastFailure.evidence?.error ?? lastFailure.evidence?.reason ?? "") || null : null;
+  const retry = () => action.run(() => api<PipelineResult>(`/jobs/${app.job_posting_id}/applications`, { body: { force: true } })).then(after);
+
   const showAnswers = (awaitingSubmit || app.status === "applied" || questions?.status === "pending") && !!answers.data?.length;
   if (!["ready_to_submit", "pending_approval", "submission_uncertain", "applied", "failed"].includes(app.status) || (app.status === "pending_approval" && !awaitingSubmit)) return null;
 
@@ -59,7 +63,10 @@ export function SubmissionPanel({ app, onChange }: { app: ApplicationDetail; onC
       {message && <Notice>{message}</Notice>}
       {app.status === "ready_to_submit" && (
         <>
-          {manual?.status === "pending" && <Notice tone="warn">{String(manual.payload_snapshot.detail ?? "This site needs you to act.")} Apply on the employer&apos;s site yourself, then record it under “Track the outcome”.</Notice>}
+          {manual?.status === "pending" && <Notice tone="warn">{String(manual.payload_snapshot.detail ?? "This site needs you to act.")}{" "}
+            {typeof manual.payload_snapshot.url === "string"
+              ? <a href={manual.payload_snapshot.url} target="_blank" rel="noopener noreferrer">Open the application form</a>
+              : "Open the application on the employer's site"}, apply yourself (the browser extension can fill it), then record it under “Track the outcome”.</Notice>}
           {questions?.status === "pending" && (
             <Notice tone="warn">
               These required questions have no confirmed answer, so nothing was guessed:
@@ -105,6 +112,12 @@ export function SubmissionPanel({ app, onChange }: { app: ApplicationDetail; onC
             <button className="btn" disabled={action.busy} onClick={() => void simple("not-submitted", "Marked as not submitted. You can prepare it again.")}>It did not go through</button>
           </div>
           <p className="small muted">If you received a confirmation email, record it as “Applied” under Track the outcome.</p>
+        </>
+      )}
+      {app.status === "failed" && (
+        <>
+          <Notice tone="warn">{failure ?? "The last attempt failed."} Nothing will be sent again unless you prepare it again.</Notice>
+          <div><button className="btn" disabled={action.busy} onClick={() => void retry()}>{action.busy ? "Preparing…" : "Prepare again"}</button></div>
         </>
       )}
       {app.status === "applied" && Boolean(app.confirmation.reference) && <p>Confirmation: <strong>{String(app.confirmation.reference)}</strong></p>}

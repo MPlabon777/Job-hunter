@@ -60,9 +60,10 @@ docker build -t jobhunter-web:VERSION --build-arg API_URL=http://api:8000 fronte
 ```
 
 The backend image downloads Chromium during the build (`playwright install --with-deps
-chromium`, from `cdn.playwright.dev`). For `api` and `beat`, which never open a browser,
-you can build a smaller image with `--build-arg INSTALL_BROWSER=0`. The `worker` needs
-Chromium. The image runs as an unprivileged user (uid 10001).
+chromium`, from `cdn.playwright.dev`). Both `api` and `worker` need Chromium: the API
+fills the form when you press "Fill & submit" or approve a submission in the dashboard.
+Only `beat` never opens a browser and can use a smaller image built with
+`--build-arg INSTALL_BROWSER=0`. The image runs as an unprivileged user (uid 10001).
 
 ## 5. Release procedure
 

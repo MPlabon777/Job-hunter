@@ -1,8 +1,11 @@
 import uuid
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Request
 
+from app.agents.orchestrator import auto_prepare
 from app.api.deps import CurrentUser, SessionDep, client_ip
+from app.core.config import get_settings
 from app.core.errors import AuthError, NotFoundError
 from app.core.security import verify_password
 from app.db.enums import AutomationMode
@@ -37,6 +40,15 @@ def _state(p: UserPreferences) -> AutomationState:
     )
 
 
+async def _full_state(session: SessionDep, p: UserPreferences) -> AutomationState:
+    """The settings plus what the server allows and what today has used, so the dashboard
+    shows facts instead of fixed text."""
+    state = _state(p)
+    state.live_submission_enabled = get_settings().live_submission_enabled
+    state.used_today = await auto_prepare.used_today(session, datetime.now(UTC))
+    return state
+
+
 @router.get("/preferences", response_model=PreferencesOut)
 async def get_preferences(user: CurrentUser, session: SessionDep) -> PreferencesOut:
     return PreferencesOut.model_validate(await _prefs(session, user.id))
@@ -59,7 +71,7 @@ async def update_preferences(
 
 @router.get("/automation", response_model=AutomationState)
 async def get_automation(user: CurrentUser, session: SessionDep) -> AutomationState:
-    return _state(await _prefs(session, user.id))
+    return await _full_state(session, await _prefs(session, user.id))
 
 
 @router.put("/automation", response_model=AutomationState)
@@ -95,7 +107,7 @@ async def update_automation(
                        ip=client_ip(request),
                        details={"before": before, "after": _state(prefs).model_dump(mode="json")})
     await session.commit()
-    return _state(prefs)
+    return await _full_state(session, prefs)
 
 
 @router.post("/automation/pause", response_model=AutomationState)
@@ -105,7 +117,7 @@ async def pause(request: Request, user: CurrentUser, session: SessionDep) -> Aut
     prefs.automation_paused = True
     await audit.record(session, action="automation.pause", user_id=user.id, ip=client_ip(request))
     await session.commit()
-    return _state(prefs)
+    return await _full_state(session, prefs)
 
 
 @router.post("/automation/resume", response_model=AutomationState)
@@ -114,4 +126,4 @@ async def resume(request: Request, user: CurrentUser, session: SessionDep) -> Au
     prefs.automation_paused = False
     await audit.record(session, action="automation.resume", user_id=user.id, ip=client_ip(request))
     await session.commit()
-    return _state(prefs)
+    return await _full_state(session, prefs)

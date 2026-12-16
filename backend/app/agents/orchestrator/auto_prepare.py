@@ -5,9 +5,11 @@ autonomous mode, with automation not paused. Every scheduled discovery run tops 
 towards the user's daily application limit, which acts as both the daily target and the cap:
 
 * Budget: the daily limit minus what today already used, meaning applications submitted
-  today and applications still on their way (waiting for approval, ready, submitting, or
-  being prepared right now). A run that stops early (closed posting, low score, unsupported
-  form) does not use up the day, so later runs pick other jobs until the target is reached.
+  today, applications that reached a later step today (waiting for approval, ready,
+  submitting, unconfirmed) and ones being prepared right now. A run that stops early (closed
+  posting, low score, unsupported form, a CAPTCHA or question handed to the user) does not
+  use up the day, and nothing left waiting from an earlier day blocks today, so later runs
+  pick other jobs until the target is reached. Days are UTC days.
   The per-run maximum spreads the work over the day.
 * Recent only: the posting was published within the user's freshness window (or, when the
   source gives no date, was first seen within it). Newest postings win ties on score.
@@ -17,7 +19,8 @@ towards the user's daily application limit, which acts as both the daily target 
   already has an application for the same title at the same company. Dismissed and
   excluded jobs are skipped too.
 * Autonomous mode only picks jobs whose application form it can fill and submit without
-  the user signing in (not Workday, Taleo or account-only iCIMS sites).
+  the user signing in (not Workday, Taleo or account-only iCIMS sites), whose form has been
+  checked on a live site, and whose site this server may submit to (live submission on).
 
 Preparing means tailoring documents (and, in assisted mode, stopping for approval). Whether
 anything is then submitted is decided later by the orchestrator under the user's mode, and
@@ -31,14 +34,24 @@ from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.agents.application.agent import host_allowed
 from app.automation.adapters.registry import can_submit_unattended
 from app.db.enums import ApplicationStatus as S
-from app.db.enums import AutomationMode, JobStatus, UserJobStateValue
-from app.db.models import Application, JobMatch, JobPosting, UserJobState, UserPreferences
+from app.db.enums import ApprovalStatus, AutomationMode, JobStatus, UserJobStateValue
+from app.db.models import (
+    Application,
+    ApplicationEvent,
+    ApprovalRequest,
+    JobMatch,
+    JobPosting,
+    UserJobState,
+    UserPreferences,
+)
 from app.db.session import set_session_user
 from app.sources.normalize import normalize_title
 
-# Applications that are still on their way to being submitted: they count against today.
+# Applications still on their way to being submitted: they count against the day on which
+# they entered that status.
 IN_FLIGHT = (S.PENDING_APPROVAL, S.READY_TO_SUBMIT, S.SUBMITTING, S.SUBMISSION_UNCERTAIN)
 # Statuses an application passes through while the orchestrator prepares it. One created
 # within this window is treated as in progress, so overlapping runs do not over-prepare.
@@ -52,9 +65,18 @@ OVERFETCH = 5
 async def used_today(session: AsyncSession, now: datetime) -> int:
     """Applications that count against today's limit (row-level security scopes the user)."""
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    entered_today = exists().where(ApplicationEvent.application_id == Application.id,
+                                   ApplicationEvent.to_status == Application.status,
+                                   ApplicationEvent.created_at >= day_start)
+    # Stopped for the user (CAPTCHA, sign-in, unanswered questions): it is the user's turn,
+    # so it does not hold a slot the autopilot could fill with another job.
+    handed_to_user = exists().where(ApprovalRequest.application_id == Application.id,
+                                    ApprovalRequest.kind.in_(("manual_action", "questions")),
+                                    ApprovalRequest.status == ApprovalStatus.PENDING)
     return await session.scalar(select(func.count()).select_from(Application).where(or_(
         Application.submitted_at >= day_start,
-        Application.status.in_(IN_FLIGHT),
+        and_(Application.status.in_(IN_FLIGHT), entered_today,
+             ~and_(Application.status == S.READY_TO_SUBMIT, handed_to_user)),
         and_(Application.status.in_(PREPARING),
              Application.created_at >= now - PREPARING_WINDOW)))) or 0
 
@@ -113,7 +135,8 @@ async def candidates(session: AsyncSession, user_id: uuid.UUID, *,
         key = (company_id, normalize_title(title)) if company_id is not None else None
         if key is not None and key in applied:
             continue  # same role at the same company, already applied or on its way
-        if autonomous and not can_submit_unattended(apply_url or ""):
+        if autonomous and not (can_submit_unattended(apply_url or "")
+                               and host_allowed(apply_url or "")):
             continue
         chosen.append(job_id)
         if key is not None:

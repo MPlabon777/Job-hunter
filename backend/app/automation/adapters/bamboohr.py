@@ -15,12 +15,17 @@ HOSTS = ("bamboohr.com",)
 
 class BambooHRAdapter(LabelDrivenAdapter):
     name: ClassVar[str] = "bamboohr"
+    # Never checked against a live form: the daily autopilot does not pick these jobs in
+    # autonomous mode until one supervised (assisted) submission has confirmed the selectors.
+    unattended: ClassVar[bool] = False
     form_selector: ClassVar[str] = "form"
-    submit_selector: ClassVar[str] = ("button[type=submit], "
-                                      "button:text-matches('submit application', 'i')")
+    # Anchored, so an "Apply with LinkedIn" button is never taken for the submit button.
+    submit_selector: ClassVar[str] = (
+        "button[type=submit]:not(:text-matches(' with ', 'i')), "
+        "button:text-matches('^\\\\s*submit application\\\\s*$', 'i')")
     confirmation_text: ClassVar[re.Pattern[str]] = re.compile(
         r"application (has been |was )?(submitted|received)|thank(s| you) for (applying|your "
-        r"(application|interest))", re.I)
+        r"application)", re.I)
 
     def matches(self, url: str) -> bool:
         return (host_matches(url, HOSTS) and "/careers" in url) or mock_family_match(url,

@@ -52,6 +52,12 @@ asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]
 
+[tool.coverage.run]
+# SQLAlchemy's async layer runs on greenlets: without this, coverage misses most of the
+# async API code (`uv run --with pytest-cov pytest --cov=app`).
+concurrency = ["greenlet", "thread"]
+source = ["app"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"

@@ -27,6 +27,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
   const automation = useApi<AutomationState>(user ? "/automation" : null);
+  const [toggling, setToggling] = useState(false);
+  const [toggleError, setToggleError] = useState<string | null>(null);
   const unread = useApi<{ id: string }[]>(user ? "/notifications?unread_only=true" : null);
 
   useEffect(() => { if (ready && !user) router.replace("/login"); }, [ready, user, router]);
@@ -41,11 +43,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const state = automation.data;
   const toggle = async () => {
-    if (!state) return;
-    const next = await api<AutomationState>(
-      state.automation_paused ? "/automation/resume" : "/automation/pause", { method: "POST" });
-    automation.setData(next);
-    window.dispatchEvent(new Event("automation-changed"));
+    if (!state || toggling) return;
+    setToggling(true);
+    setToggleError(null);
+    try {
+      const next = await api<AutomationState>(
+        state.automation_paused ? "/automation/resume" : "/automation/pause", { method: "POST" });
+      automation.setData(next);
+      window.dispatchEvent(new Event("automation-changed"));
+    } catch (e) {
+      // The emergency stop must never fail silently.
+      setToggleError(e instanceof Error ? e.message : "The request failed");
+    } finally {
+      setToggling(false);
+    }
   };
   const isActive = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
 
@@ -78,9 +89,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 {humanize(state.automation_mode)} · {state.automation_paused ? "paused" : "running"}
               </span>
               <button className={state.automation_paused ? "btn btn-s" : "btn btn-s btn-danger"}
-                onClick={() => void toggle()}>
-                {state.automation_paused ? "Resume automation" : "Pause all automation"}
+                disabled={toggling} onClick={() => void toggle()}>
+                {toggling ? "Working…" : state.automation_paused ? "Resume automation" : "Pause all automation"}
               </button>
+              {toggleError && <span className="small error" role="alert">
+                Could not {state.automation_paused ? "resume" : "pause"}: {toggleError}. Try again.</span>}
             </div>
           )}
         </header>

@@ -12,14 +12,15 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import ColumnElement, exists, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ConflictError, NotFoundError
 from app.core.ids import uuid7
 from app.db.enums import ApplicationStatus as S
-from app.db.models import Application, ApplicationEvent
+from app.db.enums import ApprovalStatus
+from app.db.models import Application, ApplicationEvent, ApprovalRequest
 
 TRANSITIONS: dict[S, set[S]] = {
     S.DISCOVERED: {S.SHORTLISTED, S.ANALYZED, S.WITHDRAWN, S.CLOSED, S.FAILED},
@@ -46,6 +47,9 @@ TRANSITIONS: dict[S, set[S]] = {
 USER_SETTABLE = {S.UNDER_REVIEW, S.INTERVIEW, S.REJECTED, S.OFFER, S.WITHDRAWN, S.CLOSED,
                  S.APPLIED}
 # Before anything was submitted, an application may be advanced in several steps at once.
+# Longer than a worker task may run (15 minutes, workers/celery_app.py), so a lock never
+# expires under a run that is still filling or submitting a form.
+LOCK_TTL = timedelta(minutes=20)
 PRE_SUBMISSION_ORDER = [S.DISCOVERED, S.SHORTLISTED, S.ANALYZED, S.MATERIALS_PREPARED]
 
 
@@ -115,7 +119,7 @@ async def advance_to(session: AsyncSession, app: Application, to: S, actor: str,
 
 
 async def acquire_lock(
-    session: AsyncSession, app_id: uuid.UUID, owner: str, ttl: timedelta = timedelta(minutes=10)
+    session: AsyncSession, app_id: uuid.UUID, owner: str, ttl: timedelta = LOCK_TTL
 ) -> bool:
     now = datetime.now(UTC)
     result = await session.execute(
@@ -163,3 +167,13 @@ async def mark_applied_manually(session: AsyncSession, app: Application,
                                  evidence={**evidence, "manual": True}))
     await session.flush()
     return app
+
+
+def needs_you_clause() -> ColumnElement[bool]:
+    """An application waiting on the user: an approval, a CAPTCHA or sign-in to finish by
+    hand, questions to answer, or a submission to confirm. One definition for the list, the
+    Overview card and the summary count, so they always agree."""
+    return or_(Application.status.in_([S.PENDING_APPROVAL,
+                                       S.SUBMISSION_UNCERTAIN]),
+               exists().where(ApprovalRequest.application_id == Application.id,
+                              ApprovalRequest.status == ApprovalStatus.PENDING))

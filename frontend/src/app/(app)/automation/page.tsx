@@ -85,7 +85,10 @@ export default function AutomationPage() {
               </label>
             ))}
           </div>
-          <Notice tone="warn">Submission to real employer sites is switched off on this server. Until it is enabled, agents can fill and submit forms only on the bundled test site.</Notice>
+          {s.live_submission_enabled
+            ? <Notice tone="info">Submission to real employer sites is switched on for this server. Agents submit only within your mode and limits.</Notice>
+            : <Notice tone="warn">Submission to real employer sites is switched off on this server (LIVE_SUBMISSION_ENABLED). Until it is enabled, agents can fill and submit forms only on the bundled test site.</Notice>}
+          <p className="small muted">Today: {s.used_today} of {s.daily_application_limit} applications used (days reset at 00:00 UTC).</p>
           <div className="form-grid">
             <label>Daily application limit<input type="number" min={0} max={100} value={daily} onChange={(e) => setDaily(Number(e.target.value))} /></label>
             <label>Total application limit (blank for none)<input type="number" min={0} max={10000} value={total} onChange={(e) => setTotal(e.target.value)} /></label>

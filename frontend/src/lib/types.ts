@@ -53,6 +53,7 @@ export interface AutomationState {
   daily_application_limit: number; total_application_limit: number | null;
   auto_prepare_applications: boolean; auto_approve_documents: boolean;
   max_auto_prepare_per_run: number;
+  live_submission_enabled: boolean; used_today: number;
 }
 export interface NotificationSettings {
   email_enabled: boolean; email_types: string[]; digest: "off" | "daily" | "weekly";
@@ -124,6 +125,7 @@ export interface Application {
   status: ApplicationStatus; resume_version_id: string | null; cover_letter_id: string | null;
   ats_type: string | null; submitted_at: string | null; confirmation: Record<string, unknown>;
   created_at: string; updated_at: string;
+  needs_you?: boolean;
 }
 export interface ApplicationEvent {
   from_status: string | null; to_status: string; actor: string;

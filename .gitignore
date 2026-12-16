@@ -11,3 +11,5 @@ node_modules/
 .mypy_cache/
 .ruff_cache/
 *.egg-info/
+dump.rdb
+*.rdb

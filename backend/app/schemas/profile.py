@@ -196,3 +196,6 @@ class AutomationState(BaseModel):
     auto_prepare_applications: bool = False
     auto_approve_documents: bool = False
     max_auto_prepare_per_run: int = 3
+    # Read-only facts from the server, not settings.
+    live_submission_enabled: bool = False
+    used_today: int = 0  # applications counted against today's limit (UTC day)
