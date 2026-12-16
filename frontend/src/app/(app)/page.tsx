@@ -10,7 +10,7 @@ import type { AgentRun, Application, Fact, Job, Summary } from "@/lib/types";
 export default function Overview() {
   const summary = useApi<Summary>("/reports/summary?days=7");
   const top = useApi<Job[]>("/jobs?sort=score&limit=6");
-  const pending = useApi<Application[]>("/applications?status_filter=pending_approval");
+  const pending = useApi<Application[]>("/applications?needs_you=true");
   const runs = useApi<AgentRun[]>("/agent-runs?limit=8");
   const facts = useApi<Fact[]>("/profile/facts");
   const search = useAction();
@@ -39,12 +39,12 @@ export default function Overview() {
       <div className="stats">
         <Stat label="New jobs (7 days)" value={s?.jobs_discovered ?? "–"} href="/jobs" />
         <Stat label="Highly relevant" value={s?.matches_by_category.highly_relevant ?? 0} href="/jobs?sort=score" />
-        <Stat label="Waiting for your approval" value={s?.pending_approvals ?? "–"} href="/applications?status=pending_approval" />
+        <Stat label="Waiting for you" value={s?.pending_approvals ?? "–"} href="/applications?status=needs_you" />
         <Stat label="Applied (7 days)" value={s?.applications_submitted ?? "–"} href="/applications" />
       </div>
       <div className="grid-2">
-        <Card title="Needs your approval">
-          {pending.loading ? <Loading /> : !pending.data?.length ? <Empty title="Nothing to approve" /> : (
+        <Card title="Needs you">
+          {pending.loading ? <Loading /> : !pending.data?.length ? <Empty title="Nothing waiting for you" /> : (
             <ul className="list">
               {pending.data.map((a) => (
                 <li key={a.id}><Link href={`/applications/${a.id}`}>{a.job_title}</Link>

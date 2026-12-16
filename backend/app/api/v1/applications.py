@@ -54,6 +54,8 @@ async def _app_out(session: SessionDep, app: Application) -> ApplicationOut:
         .outerjoin(Company, Company.id == JobPosting.company_id)
         .where(JobPosting.id == app.job_posting_id))).first()
     out = ApplicationOut.model_validate(app)
+    out.needs_you = bool(await session.scalar(
+        select(apps.needs_you_clause()).where(Application.id == app.id)))
     if row:
         out.job_title, out.company = row[0], row[1]
     return out
@@ -96,11 +98,13 @@ async def prepare_application(
 
 @router.get("/applications", response_model=list[ApplicationOut])
 async def list_applications(user: CurrentUser, session: SessionDep,
-                            status_filter: ApplicationStatus | None = None
-                            ) -> list[ApplicationOut]:
+                            status_filter: ApplicationStatus | None = None,
+                            needs_you: bool = False) -> list[ApplicationOut]:
     q = select(Application).where(Application.user_id == user.id)
     if status_filter:
         q = q.where(Application.status == status_filter)
+    if needs_you:
+        q = q.where(apps.needs_you_clause())
     rows = (await session.scalars(q.order_by(Application.updated_at.desc()).limit(200))).all()
     return [await _app_out(session, a) for a in rows]
 

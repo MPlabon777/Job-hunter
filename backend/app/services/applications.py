@@ -12,14 +12,15 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import ColumnElement, exists, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ConflictError, NotFoundError
 from app.core.ids import uuid7
 from app.db.enums import ApplicationStatus as S
-from app.db.models import Application, ApplicationEvent
+from app.db.enums import ApprovalStatus
+from app.db.models import Application, ApplicationEvent, ApprovalRequest
 
 TRANSITIONS: dict[S, set[S]] = {
     S.DISCOVERED: {S.SHORTLISTED, S.ANALYZED, S.WITHDRAWN, S.CLOSED, S.FAILED},
@@ -166,3 +167,13 @@ async def mark_applied_manually(session: AsyncSession, app: Application,
                                  evidence={**evidence, "manual": True}))
     await session.flush()
     return app
+
+
+def needs_you_clause() -> ColumnElement[bool]:
+    """An application waiting on the user: an approval, a CAPTCHA or sign-in to finish by
+    hand, questions to answer, or a submission to confirm. One definition for the list, the
+    Overview card and the summary count, so they always agree."""
+    return or_(Application.status.in_([S.PENDING_APPROVAL,
+                                       S.SUBMISSION_UNCERTAIN]),
+               exists().where(ApprovalRequest.application_id == Application.id,
+                              ApprovalRequest.status == ApprovalStatus.PENDING))

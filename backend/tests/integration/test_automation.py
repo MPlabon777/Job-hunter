@@ -521,3 +521,43 @@ async def test_autonomous_auto_prepare_skips_hosts_it_may_not_submit_to(
         assert job in await _picks(uid)
     finally:
         get_settings().live_submission_enabled = False
+
+
+async def test_needs_you_list_and_count_agree(client: httpx.AsyncClient, owner_conn: Any) -> None:
+    """An application stopped for a CAPTCHA is ready_to_submit with a pending manual step:
+    it shows under "Needs you", and the Overview count includes it."""
+    auth = await ready_user(client)
+    h, uid = auth["headers"], auth["user_id"]
+    await _set_automation(client, h, automation_mode="assisted")
+    job = (await client.get("/api/v1/jobs", headers=h)).json()[0]["id"]
+    app_id = (await _prepare(client, h, job))["application"]["id"]
+    _as_user(owner_conn, uid)
+    owner_conn.execute("UPDATE approval_requests SET status = 'superseded' "
+                       "WHERE application_id = %s", (app_id,))
+    owner_conn.execute("UPDATE applications SET status = 'ready_to_submit' WHERE id = %s",
+                       (app_id,))
+    listed = (await client.get("/api/v1/applications?needs_you=true", headers=h)).json()
+    assert listed == []
+    owner_conn.execute(
+        "INSERT INTO approval_requests (id, user_id, application_id, kind, payload_snapshot, "
+        "snapshot_hash, status, expires_at) VALUES (gen_random_uuid(), %s, %s, "
+        "'manual_action', '{\"blocker\": \"captcha\"}', 'x', 'pending', "
+        "now() + interval '1 day')", (uid, app_id))
+    listed = (await client.get("/api/v1/applications?needs_you=true", headers=h)).json()
+    assert [a["id"] for a in listed] == [app_id] and listed[0]["needs_you"] is True
+    summary = (await client.get("/api/v1/reports/summary?days=7", headers=h)).json()
+    assert summary["pending_approvals"] == 1
+
+
+async def test_automation_state_reports_live_submission_and_todays_use(
+        client: httpx.AsyncClient) -> None:
+    auth = await ready_user(client)
+    h = auth["headers"]
+    state = (await client.get("/api/v1/automation", headers=h)).json()
+    assert state["live_submission_enabled"] is False and state["used_today"] == 0
+    get_settings().live_submission_enabled = True
+    try:
+        state = (await client.get("/api/v1/automation", headers=h)).json()
+        assert state["live_submission_enabled"] is True
+    finally:
+        get_settings().live_submission_enabled = False
