@@ -17,7 +17,6 @@ celery_app.conf.update(
     task_soft_time_limit=12 * 60,
     task_always_eager=settings.celery_eager,
     timezone="UTC",
-    task_routes={"app.workers.tasks.browser_*": {"queue": "browser"}},
     beat_schedule={
         "discovery-for-all-users": {
             "task": "app.workers.tasks.schedule_discovery",

@@ -465,3 +465,59 @@ async def test_autonomous_auto_prepare_skips_forms_it_cannot_submit(
     assert job in await _picks(uid)  # assisted: the user can still apply by hand
     await _set_automation(client, h, automation_mode="autonomous", current_password=PASSWORD)
     assert job not in await _picks(uid)  # autonomous: no adapter, so it could never submit
+
+
+async def _picks_at(user_id: str, now: datetime) -> list[str]:
+    async with get_sessionmaker()() as session:
+        return [str(j) for j in await auto_prepare.candidates(session, uuid.UUID(user_id),
+                                                              now=now)]
+
+
+async def test_auto_prepare_never_stalls_on_applications_left_waiting(
+        client: httpx.AsyncClient, owner_conn: Any) -> None:
+    """An application stuck waiting (a CAPTCHA, unanswered questions, an approval the user
+    never gave) used to hold a slot forever: ten of them and the autopilot stopped for good."""
+    auth = await ready_user(client)
+    h, uid = auth["headers"], auth["user_id"]
+    await _set_automation(client, h, automation_mode="assisted", auto_prepare_applications=True,
+                          max_auto_prepare_per_run=5, daily_application_limit=1)
+    job = (await _picks(uid))[0]
+    app_id = (await _prepare(client, h, job))["application"]["id"]
+    assert await _picks(uid) == []  # waiting for approval since today: holds today's slot
+    tomorrow = datetime.now(UTC) + timedelta(days=1)
+    assert len(await _picks_at(uid, tomorrow)) == 1  # but not tomorrow's
+
+    # Ready to submit, but stopped for the user (CAPTCHA): it is the user's turn, so the
+    # slot is free again today.
+    _as_user(owner_conn, uid)
+    owner_conn.execute("UPDATE applications SET status = 'ready_to_submit' WHERE id = %s",
+                       (app_id,))
+    owner_conn.execute(
+        "INSERT INTO application_events (id, user_id, application_id, from_status, to_status, "
+        "actor, evidence) VALUES (gen_random_uuid(), %s, %s, 'pending_approval', "
+        "'ready_to_submit', 'test', '{}')", (uid, app_id))
+    assert await _picks(uid) == []  # ready today with nothing pending: it will be submitted
+    owner_conn.execute(
+        "INSERT INTO approval_requests (id, user_id, application_id, kind, payload_snapshot, "
+        "snapshot_hash, status, expires_at) VALUES (gen_random_uuid(), %s, %s, "
+        "'manual_action', '{}', 'x', 'pending', now() + interval '1 day')", (uid, app_id))
+    assert len(await _picks(uid)) == 1
+
+
+async def test_autonomous_auto_prepare_skips_hosts_it_may_not_submit_to(
+        client: httpx.AsyncClient, owner_conn: Any) -> None:
+    auth = await ready_user(client)
+    h, uid = auth["headers"], auth["user_id"]
+    await _set_automation(client, h, automation_mode="autonomous", current_password=PASSWORD,
+                          auto_prepare_applications=True, max_auto_prepare_per_run=20,
+                          daily_application_limit=20)
+    job = (await _picks(uid))[0]
+    # A real Lever form: the adapter could submit it, but live submission is off here.
+    owner_conn.execute("UPDATE job_postings SET apply_url = "
+                       "'https://jobs.lever.co/acme/1234/apply' WHERE id = %s", (job,))
+    assert job not in await _picks(uid)
+    get_settings().live_submission_enabled = True
+    try:
+        assert job in await _picks(uid)
+    finally:
+        get_settings().live_submission_enabled = False

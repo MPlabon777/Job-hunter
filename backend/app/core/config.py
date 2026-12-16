@@ -6,6 +6,7 @@ Secrets are typed as SecretStr so they never appear in reprs or logs.
 from functools import lru_cache
 from typing import Annotated, Literal
 
+from cryptography.fernet import Fernet
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
@@ -87,6 +88,31 @@ class Settings(BaseSettings):
 
     max_upload_bytes: int = 10 * 1024 * 1024
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
+
+    @field_validator("jwt_secret")
+    @classmethod
+    def _real_jwt_secret(cls, v: SecretStr) -> SecretStr:
+        if v.get_secret_value().startswith("change-me"):
+            raise ValueError("JWT_SECRET is still the placeholder from .env.example. Generate "
+                             "one with: openssl rand -base64 48")
+        return v
+
+    @field_validator("encryption_keys")
+    @classmethod
+    def _valid_encryption_keys(cls, v: SecretStr) -> SecretStr:
+        """Checked at startup: a bad key used to pass here and then fail the first upload
+        with a 500."""
+        keys = [k.strip() for k in v.get_secret_value().split(",") if k.strip()]
+        if not keys:
+            raise ValueError("ENCRYPTION_KEYS is empty")
+        for key in keys:
+            try:
+                Fernet(key.encode())
+            except ValueError:
+                raise ValueError(
+                    "ENCRYPTION_KEYS must be Fernet keys (32 url-safe base64 bytes). Generate "
+                    "one with: openssl rand -base64 32 | tr '+/' '-_'") from None
+        return v
 
     @field_validator("cors_origins", "enabled_sources", "submission_allowed_hosts", mode="before")
     @classmethod

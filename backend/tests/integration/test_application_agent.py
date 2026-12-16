@@ -19,6 +19,7 @@ from app.automation.adapters.mock_ats import MockATSAdapter
 from app.core.config import get_settings
 from app.db.session import get_sessionmaker
 from app.services.discovery import run_discovery
+from app.services.storage import get_storage
 from app.sources.mock import MockAdapter
 from mock_sites import ats as mock_ats
 from tests.integration.agent_helpers import ready_user
@@ -499,3 +500,75 @@ async def test_application_runs_are_recorded_as_finished(client: httpx.AsyncClie
     assert len(runs) == 2  # the form fill and the submission
     assert {run["status"] for run in runs} == {"succeeded"}
     assert all(run["finished_at"] for run in runs)
+
+
+async def test_pause_while_the_form_is_filled_stops_before_the_click(
+    client: httpx.AsyncClient, ats_url: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The pause switch is read again right before the submit click, not only at the start."""
+    auth = await _user_with_job(client, ats_url, "nw-pause", mode="autonomous")
+    h = auth["headers"]
+    original = MockATSAdapter.fill
+
+    async def fill_then_pause(self: MockATSAdapter, page: Page, filled: Any) -> list[str]:
+        out = await original(self, page, filled)
+        await client.post("/api/v1/automation/pause", headers=h)
+        return out
+
+    monkeypatch.setattr(MockATSAdapter, "fill", fill_then_pause)
+    out = await _to_documents_approved(client, auth)
+    assert out["status"] == "halted" and "paused" in out["halt_reason"].lower(), out
+    assert out["application"]["status"] == "ready_to_submit"
+    assert mock_ats.SUBMISSIONS == []
+
+
+async def test_two_submit_runs_that_both_read_ready_submit_once(
+    client: httpx.AsyncClient, ats_url: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two runs past the orchestrator lock (an expired lock, a second worker): the row lock
+    taken before SUBMITTING lets only one of them click."""
+    from app.agents.application import agent as application_agent
+
+    auth = await _user_with_job(client, ats_url, "nw-race", mode="autonomous")
+    h = auth["headers"]
+    r = await client.post(f"/api/v1/jobs/{auth['job']['id']}/applications", headers=h,
+                          json={"use_llm": False, "force": True})
+    app_id = uuid.UUID(r.json()["application"]["id"])
+    await client.post("/api/v1/automation/pause", headers=h)
+    out = (await client.post(f"/api/v1/applications/{app_id}/documents/decision", headers=h,
+                             json={"approved": True})).json()
+    assert out["application"]["status"] == "ready_to_submit"
+    await client.post("/api/v1/automation/resume", headers=h)
+
+    # Both runs finish filling the form before either reaches the submit step.
+    barrier = asyncio.Barrier(2)
+    original = application_agent._submit
+
+    async def submit_together(*args: Any, **kwargs: Any) -> Any:
+        await barrier.wait()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(application_agent, "_submit", submit_together)
+    deps = application_agent.ApplyDeps(sessionmaker=get_sessionmaker(), storage=get_storage(),
+                                       browser=get_browser_factory())
+    inp = application_agent.ApplyInput(user_id=uuid.UUID(auth["user_id"]),
+                                       application_id=app_id, mode="submit")
+    results = await asyncio.gather(application_agent.run(deps, inp),
+                                   application_agent.run(deps, inp))
+    assert sorted(r.outcome for r in results) == ["applied", "not_allowed"], results
+    assert len(mock_ats.SUBMISSIONS) == 1
+
+
+async def test_an_error_after_the_click_is_never_called_safe_to_retry(
+    client: httpx.AsyncClient, ats_url: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.agents.application import agent as application_agent
+
+    async def broken(*args: Any, **kwargs: Any) -> Any:
+        raise KeyError("confirmation")
+
+    monkeypatch.setattr(application_agent, "_click_and_record", broken)
+    auth = await _user_with_job(client, ats_url, "nw-after", mode="autonomous")
+    out = await _to_documents_approved(client, auth)
+    assert "safe to retry" not in (out.get("halt_reason") or "").lower(), out
+    assert out["application"]["status"] == "submitting"  # the sweep makes it uncertain

@@ -11,10 +11,19 @@ To run it on its own every day (recent jobs, 10 applications a day, no repeats),
 ## Run it (Docker)
 
 ```bash
-cp .env.example .env
-# Fill in JWT_SECRET and ENCRYPTION_KEYS (generation commands are in the file).
+cp .env.example .env        # PowerShell: Copy-Item .env.example .env
+# Fill in JWT_SECRET and ENCRYPTION_KEYS (generation commands, for bash and PowerShell,
+# are in the file). The server refuses to start while they are still "change-me".
 docker compose up --build
 ```
+
+Every service restarts on its own after a reboot or a Docker Desktop restart, so the daily
+autopilot keeps running as long as Docker does.
+
+**First jobs.** A new account starts with an empty company watchlist, and Adzuna needs free
+keys (`ADZUNA_APP_ID`, `ADZUNA_APP_KEY`), so the first search finds nothing until you add
+companies under Preferences or set the keys. To try the app with fictional jobs, add `mock`
+to `ENABLED_SOURCES`.
 
 - Dashboard: http://localhost:3000 (register an account there)
 - API: http://localhost:8000, interactive docs at http://localhost:8000/api/docs
@@ -25,10 +34,15 @@ docker compose up --build
 ```bash
 docker compose up -d postgres
 docker compose exec -T postgres bash < infra/postgres/create-test-db.sh
+# PowerShell: Get-Content infra/postgres/create-test-db.sh | docker compose exec -T postgres bash
 cd backend
 uv sync
+uv run playwright install chromium    # the browser automation tests need it
 uv run pytest
 ```
+
+Run one test suite at a time: the tests share the `jobhunter_test` database and reset it at
+the start. Coverage: `uv run --with pytest-cov pytest --cov=app`.
 
 Without Docker, any PostgreSQL 16 with pgvector works: run `infra/postgres/01-init.sql`
 and `infra/postgres/create-test-db.sh` as a superuser first.
@@ -39,6 +53,7 @@ and `infra/postgres/create-test-db.sh` as a superuser first.
 cd frontend
 npm ci
 API_URL=http://localhost:8000 npm run dev   # proxies /api to the backend
+# PowerShell: $env:API_URL="http://localhost:8000"; npm run dev
 npm run typecheck && npm test               # type check and component tests
 ```
 

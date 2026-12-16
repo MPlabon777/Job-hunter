@@ -46,6 +46,9 @@ TRANSITIONS: dict[S, set[S]] = {
 USER_SETTABLE = {S.UNDER_REVIEW, S.INTERVIEW, S.REJECTED, S.OFFER, S.WITHDRAWN, S.CLOSED,
                  S.APPLIED}
 # Before anything was submitted, an application may be advanced in several steps at once.
+# Longer than a worker task may run (15 minutes, workers/celery_app.py), so a lock never
+# expires under a run that is still filling or submitting a form.
+LOCK_TTL = timedelta(minutes=20)
 PRE_SUBMISSION_ORDER = [S.DISCOVERED, S.SHORTLISTED, S.ANALYZED, S.MATERIALS_PREPARED]
 
 
@@ -115,7 +118,7 @@ async def advance_to(session: AsyncSession, app: Application, to: S, actor: str,
 
 
 async def acquire_lock(
-    session: AsyncSession, app_id: uuid.UUID, owner: str, ttl: timedelta = timedelta(minutes=10)
+    session: AsyncSession, app_id: uuid.UUID, owner: str, ttl: timedelta = LOCK_TTL
 ) -> bool:
     now = datetime.now(UTC)
     result = await session.execute(
