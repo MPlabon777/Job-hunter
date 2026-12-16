@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Response, status
 from sqlalchemy import select
 
+from app.agents.common.profile import load_profile
 from app.agents.cover_letter import agent as cover_letter_agent
 from app.agents.filtering import agent as filtering_agent
 from app.agents.research import agent as research_agent
@@ -18,7 +19,7 @@ from app.core.errors import ConflictError, NotFoundError, ValidationFailed
 from app.core.ids import uuid7
 from app.db.enums import DocumentStatus
 from app.db.models import CoverLetter, JobAnalysis, JobMatch, JobPosting, ResumeVersion
-from app.documents.render import render_letter_docx
+from app.documents.render import contact_line, render_letter_docx
 from app.schemas.agents import (
     AnalysisOut,
     CoverLetterEdit,
@@ -204,7 +205,10 @@ async def edit_cover_letter(letter_id: uuid.UUID, body: CoverLetterEdit, user: C
                       model="user-edit", prompt_version=base.prompt_version,
                       status=DocumentStatus.DRAFT)
     new.storage_key = f"users/{user.id}/generated/cover-letter-{new.id}.docx"
-    await storage.put(new.storage_key, render_letter_docx(body.content, None), DOCX)
+    me = await load_profile(session, user.id)
+    await storage.put(new.storage_key, render_letter_docx(
+        body.content, me.name, contact_line(me.location, me.phone, me.contact_email,
+                                            me.linkedin_url, me.portfolio_url)), DOCX)
     session.add(new)
     await session.commit()
     return CoverLetterOut.model_validate(new)

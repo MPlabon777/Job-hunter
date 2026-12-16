@@ -115,11 +115,14 @@ def build_content(profile: CandidateProfile, job: JobPosting) -> dict[str, Any]:
             "fact_id": str(job_fact.id),
             "title": job_fact.payload.get("title"), "company": job_fact.payload.get("company"),
             "start": job_fact.payload.get("start"), "end": job_fact.payload.get("end"),
+            "current": job_fact.payload.get("current"),
             "bullets": [{"text": b.text, "fact_ids": [str(b.id)]} for b in bullets[:limit]],
         })
 
+    # Only skill facts: a bullet such as "Led migration: moved tests to Playwright" must
+    # never become a skill line called "Led migration".
     skill_groups = group_skills([(fid, profile.fact_texts[fid])
-                                 for fid in dict.fromkeys(profile.skills.values())], job_skills)
+                                 for fid in profile.skill_fact_ids], job_skills)
 
     projects = sorted(profile.projects,
                       key=lambda p: _relevance(p.text, job_skills, job_words), reverse=True)
@@ -137,7 +140,8 @@ def build_content(profile: CandidateProfile, job: JobPosting) -> dict[str, Any]:
     return {
         "header": {"name": profile.name, "headline": profile.headline,
                    "location": profile.location, "email": contact("contact_email"),
-                   "phone": contact("phone"), "linkedin": profile.linkedin_url},
+                   "phone": contact("phone"), "linkedin": profile.linkedin_url,
+                   "portfolio": profile.portfolio_url},
         "summary": {"text": profile.summary or "",
                     "fact_ids": [str(summary_fact)] if summary_fact else []},
         "skills": skill_groups,

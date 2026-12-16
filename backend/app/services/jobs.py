@@ -18,6 +18,7 @@ from app.sources.normalize import (
     experience_requirement,
     extract_skills,
     normalize_company,
+    required_text,
 )
 
 # Lower rank wins when two sources carry the same job: the employer's own feed is canonical.
@@ -122,7 +123,7 @@ def _apply(posting: JobPosting, job: NormalizedJob, digest: str) -> None:
     posting.canonical_url = str(job.canonical_url)
     posting.apply_url = str(job.apply_url) if job.apply_url else None
     posting.posted_at = job.posted_at
-    posting.required_skills = extract_skills(job.description_text)
+    posting.required_skills = extract_skills(required_text(job.description_text))
     posting.experience_requirements = experience_requirement(job.description_text)
     posting.content_hash = digest
 

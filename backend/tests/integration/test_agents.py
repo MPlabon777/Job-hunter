@@ -179,7 +179,8 @@ async def test_cover_letter_llm_validated_with_fallback(client: httpx.AsyncClien
                                                 "fact_ids_used": [playwright]}}))
     good = (await client.post(f"/api/v1/jobs/{job['id']}/cover-letters", headers=h,
                               json={"tone": "warm"})).json()
-    assert good["model"] == "fake" and good["content"] == good_body
+    assert good["model"] == "fake", good.get("validation_issues") or good
+    assert good["content"] == good_body
     assert good["fact_ids"] == [playwright]
 
     edited = await client.post(f"/api/v1/cover-letters/{good['id']}/edits", headers=h,

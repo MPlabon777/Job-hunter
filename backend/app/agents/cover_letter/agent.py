@@ -18,7 +18,7 @@ from app.agents.resume.agent import _relevance
 from app.core.ids import uuid7
 from app.db.enums import DocumentStatus
 from app.db.models import Company, CoverLetter, JobPosting
-from app.documents.render import render_letter_docx
+from app.documents.render import contact_line, render_letter_docx
 from app.documents.validator import check_against_sources
 from app.llm.provider import LLMProvider, LLMUnavailable
 from app.services.matching import EQUIVALENTS
@@ -54,12 +54,13 @@ def _top_bullets(profile: CandidateProfile, job: JobPosting, n: int = 3) -> list
                   reverse=True)[:n]
 
 
-def deterministic_letter(profile: CandidateProfile, job: JobPosting, company: str) -> str:
+def deterministic_letter(profile: CandidateProfile, job: JobPosting,
+                         company: str | None) -> str:
     have = set(profile.skills)
     matched = [s for s in job.required_skills
                if s in have or EQUIVALENTS.get(s, set()) & have][:6]
     bullets = _top_bullets(profile, job)
-    lines = [f"Dear {company} Hiring Team,",
+    lines = [f"Dear {company} Hiring Team," if company else "Dear Hiring Team,",
              f"I am applying for the {job.title} role. "
              + (f"My background in {', '.join(matched[:-1])} and {matched[-1]} matches what "
                 "the posting asks for." if len(matched) > 1 else
@@ -68,8 +69,8 @@ def deterministic_letter(profile: CandidateProfile, job: JobPosting, company: st
     if bullets:
         lines.append("A few examples from my recent work:\n"
                      + "\n".join(f"- {b.text}" for b in bullets))
-    lines.append(f"I would welcome the chance to bring this experience to {company}. Thank you "
-                 "for your time and consideration.")
+    lines.append(f"I would welcome the chance to bring this experience to "
+                 f"{company or 'your team'}. Thank you for your time and consideration.")
     lines.append(f"Sincerely,\n{profile.name or ''}".strip())
     return "\n\n".join(lines)
 
@@ -81,7 +82,7 @@ async def run(
     if job is None:
         raise LookupError("Job not found")
     company_row = await session.get(Company, job.company_id) if job.company_id else None
-    company = company_row.name if company_row else "Hiring"
+    company = company_row.name if company_row else None
     profile = await load_profile(session, inp.user_id)
     if not profile.bullets:
         raise ValueError("Verify your resume facts before generating a cover letter")
@@ -99,7 +100,8 @@ async def run(
                             "the candidate facts and the posting. Do not state facts about the "
                             "company beyond the posting. No numbers, tools or years that the "
                             "facts do not contain."),
-                    user=(f"TONE: {inp.tone}\nMAX WORDS: {inp.max_words}\nCOMPANY: {company}\n"
+                    user=(f"TONE: {inp.tone}\nMAX WORDS: {inp.max_words}\n"
+                          f"COMPANY: {company or 'not stated'}\n"
                           f"ROLE: {job.title}\nPOSTING:\n{(job.description_text or '')[:5000]}\n"
                           f"\nCANDIDATE NAME: {profile.name}\nFACTS:\n{material}"),
                     schema=_Letter,
@@ -107,10 +109,19 @@ async def run(
                 rec.usage(result.tokens_in, result.tokens_out)
                 cited = [uuid.UUID(f) for f in result.value.fact_ids_used
                          if _is_uuid(f) and uuid.UUID(f) in profile.fact_texts]
-                sources = [profile.fact_texts[f] for f in cited] + [job.description_text or ""]
-                report = check_against_sources(result.value.body, sources,
-                                               allowed_skills=set(profile.skills),
-                                               max_years=profile.years_experience)
+                # Only the cited facts back the candidate's claims. The posting may be
+                # quoted for names (company, role, product) but never proves a skill, a
+                # number or years the candidate has.
+                sources = [profile.fact_texts[f] for f in cited]
+                report = check_against_sources(
+                    result.value.body, sources, allowed_skills=set(profile.skills),
+                    # Names from the whole verified profile (past employers, schools) are
+                    # true of the candidate; numbers, skills and scope still need the
+                    # cited facts.
+                    allowed_terms=[company or "", job.title, profile.name or "",
+                                   job.description_text or "",
+                                   *profile.fact_texts.values()],
+                    max_years=profile.years_experience)
                 too_long = len(result.value.body.split()) > inp.max_words * 1.15
                 if report.ok and not too_long and cited:
                     text, out.used_llm, out.fact_ids = result.value.body, True, cited
@@ -125,7 +136,10 @@ async def run(
                 rec.log("LLM unavailable; using the rule-based letter", level="warning",
                         reason=str(exc)[:200])
         key = f"users/{inp.user_id}/generated/cover-letter-{out.cover_letter_id}.docx"
-        await storage.put(key, render_letter_docx(text, profile.name),
+        await storage.put(key, render_letter_docx(
+            text, profile.name, contact_line(profile.location, profile.phone,
+                                             profile.contact_email, profile.linkedin_url,
+                                             profile.portfolio_url)),
                           "application/vnd.openxmlformats-officedocument."
                           "wordprocessingml.document")
         session.add(CoverLetter(id=out.cover_letter_id, user_id=inp.user_id,

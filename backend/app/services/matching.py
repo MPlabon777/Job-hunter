@@ -12,11 +12,11 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from app.agents.common.profile import INDUSTRY_KEYWORDS, CandidateProfile
+from app.agents.common.profile import CandidateProfile, industries_in
 from app.db.enums import MatchCategory
 from app.db.models import JobPosting, UserPreferences
 from app.db.models.users import DEFAULT_SCORE_WEIGHTS
-from app.sources.normalize import normalize_company, normalize_title, title_matches
+from app.sources.normalize import experience_requirement, normalize_company, title_matches
 from app.sources.titles import expand_titles
 
 # A required skill is satisfied by any of these evidenced skills.
@@ -33,10 +33,15 @@ EQUIVALENTS: dict[str, set[str]] = {
     "Git": {"GitHub Actions", "GitLab CI"},
     "AI Testing": {"AI Testing"},
 }
-DEGREE = re.compile(r"\b(bachelor'?s?|b\.?s\.?|bsc|degree in|master'?s?|m\.?s\.?|phd)\b", re.I)
+# Words are matched in any case; abbreviations only in capitals, so "MS Teams" or "200 ms"
+# are not degree requirements.
+DEGREE = re.compile(r"(?i:\b(bachelor'?s?|master'?s?|degree|doctorate)\b)|"
+                    r"\b(BS|B\.S\.|BSc|B\.Sc\.|BA|MS|M\.S\.|MSc|M\.Sc\.|PhD|Ph\.D\.)(?![\w.])"
+                    r"(?!\s+(Teams|Office|Word|Excel|SQL|Access))")
+EQUIVALENT_EXPERIENCE = re.compile(r"or (an )?equivalent( practical| professional| work)? "
+                                   r"(experience|combination)", re.I)
 NO_SPONSORSHIP = re.compile(
     r"(no|not|unable to|cannot|will not)\s+(provide\s+|offer\s+)?(visa\s+)?sponsor", re.I)
-YEARS = re.compile(r"(\d{1,2})\s*\+?\s*(?:-|–|to)?\s*(\d{1,2})?\s*\+?\s*years?", re.I)
 
 
 class CriterionScore(BaseModel):
@@ -71,10 +76,10 @@ def weights_version(weights: dict[str, float]) -> str:
 
 
 def required_years(text: str | None) -> int | None:
-    if not text:
-        return None
-    m = YEARS.search(text)
-    return int(m.group(1)) if m else None
+    """Lowest "N years of ... experience" the text asks for; None when it states none."""
+    stated = experience_requirement(text)
+    m = re.match(r"\d{1,2}", stated) if stated else None
+    return int(m.group(0)) if m else None
 
 
 def hard_filters(
@@ -175,7 +180,6 @@ def score_job(
     # Responsibilities and role alignment
     titles = expand_titles(profile.target_titles)
     title_fit = 1.0 if title_matches(job.title, titles) else 0.4
-    role_words = set(normalize_title(job.title).split())
     bullet_words = set(re.findall(r"[a-z]+", " ".join(b.text for b in profile.bullets).lower()))
     job_words = {w for w in re.findall(r"[a-z]{5,}", text.lower())}
     overlap = len(job_words & bullet_words) / max(len(job_words), 1)
@@ -188,15 +192,20 @@ def score_job(
             evidence.append(f"AI review: {llm.responsibilities_reason}")
     criteria["responsibilities"] = CriterionScore(score=resp, weight=weights["responsibilities"],
                                                   evidence=evidence)
-    del role_words
 
     # Education and certifications
     if DEGREE.search(text):
         has_degree = bool(profile.education)
+        # "Degree or equivalent experience": the experience counts when it meets the ask.
+        equivalent = (not has_degree and EQUIVALENT_EXPERIENCE.search(text) is not None
+                      and criteria["experience"].score >= 1.0)
         criteria["education"] = CriterionScore(
-            score=1.0 if has_degree else 0.3, weight=weights["education"],
-            evidence=[profile.education[0].text] if has_degree else [],
-            missing_information=[] if has_degree else ["No verified degree in your profile"])
+            score=1.0 if has_degree or equivalent else 0.3, weight=weights["education"],
+            evidence=[profile.education[0].text] if has_degree else (
+                ["Degree or equivalent experience: your experience meets it"]
+                if equivalent else []),
+            missing_information=[] if has_degree or equivalent
+            else ["No verified degree in your profile"])
         if has_degree:
             confirmed.append(f"Education: {profile.education[0].text}")
     else:
@@ -219,8 +228,7 @@ def score_job(
         confirmed.append(f"Location: {loc_ev[0]}")
 
     # Industry relevance
-    job_inds = {n for n, words in INDUSTRY_KEYWORDS.items()
-                if any(w in text.lower() for w in words)}
+    job_inds = industries_in(text, posting=True)
     preferred = {p.lower() for p in prefs.preferred_industries}
     shared = job_inds & (profile.industries | preferred)
     ind_score = 1.0 if shared else (0.5 if not job_inds else 0.4)
