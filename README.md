@@ -6,6 +6,7 @@ notification agents. The user stays in control: live submission is off by defaul
 every submission needs the user's authorization.
 
 See [docs/architecture.md](docs/architecture.md), [docs/deployment.md](docs/deployment.md) and [docs/phase-reports](docs/phase-reports).
+To run it on its own every day (recent jobs, 10 applications a day, no repeats), see [docs/daily-autopilot.md](docs/daily-autopilot.md).
 
 ## Run it (Docker)
 

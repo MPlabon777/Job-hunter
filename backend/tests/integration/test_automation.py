@@ -373,3 +373,95 @@ async def test_account_deletion_removes_everything_for_that_user_only(
         "SELECT count(*) FROM audit_events WHERE action = 'account.deleted' "
         "AND user_id IS NULL").fetchone()[0]
     assert deleted == 1
+
+
+# --- daily top-up: recent postings, no repeats ------------------------------------------------
+
+async def _picks(user_id: str) -> list[str]:
+    async with get_sessionmaker()() as session:
+        return [str(j) for j in await auto_prepare.candidates(session, uuid.UUID(user_id))]
+
+
+async def test_auto_prepare_only_picks_recent_postings(client: httpx.AsyncClient,
+                                                       owner_conn: Any) -> None:
+    auth = await ready_user(client)
+    h, uid = auth["headers"], auth["user_id"]
+    await _set_automation(client, h, automation_mode="assisted", auto_prepare_applications=True,
+                          max_auto_prepare_per_run=20, daily_application_limit=20)
+    first = await _picks(uid)
+    assert first
+    # Older than the user's 7-day freshness window: skipped, even though it scores well.
+    owner_conn.execute("UPDATE job_postings SET posted_at = now() - interval '30 days' "
+                       "WHERE id = %s", (first[0],))
+    again = await _picks(uid)
+    assert first[0] not in again
+    assert set(again) == set(first[1:])
+    # No posting date from the source: first-seen time decides.
+    owner_conn.execute("UPDATE job_postings SET posted_at = NULL WHERE id = %s", (first[0],))
+    assert first[0] in await _picks(uid)
+
+
+async def test_auto_prepare_never_repeats_a_job_repost_or_same_role(
+        client: httpx.AsyncClient, owner_conn: Any) -> None:
+    auth = await ready_user(client)
+    h, uid = auth["headers"], auth["user_id"]
+    await _set_automation(client, h, automation_mode="assisted", auto_prepare_applications=True,
+                          max_auto_prepare_per_run=20, daily_application_limit=20)
+    picks = await _picks(uid)
+    assert len(picks) >= 3
+    done, repost, same_role = picks[0], picks[1], picks[2]
+    await _prepare(client, h, done)
+    row = owner_conn.execute("SELECT dedup_key, company_id, title FROM job_postings "
+                             "WHERE id = %s", (done,)).fetchone()
+    # The same job under a new id (a repost, or the same posting on another board).
+    owner_conn.execute("UPDATE job_postings SET dedup_key = %s WHERE id = %s",
+                       (row[0], repost))
+    # The same title at the same company, in another location.
+    owner_conn.execute("UPDATE job_postings SET company_id = %s, title = %s, "
+                       "location = 'Somewhere Else' WHERE id = %s", (row[1], row[2], same_role))
+    after = await _picks(uid)
+    assert done not in after and repost not in after and same_role not in after
+    # Picking twice without preparing returns the same jobs, never more of them.
+    assert after == await _picks(uid)
+
+
+async def test_auto_prepare_budget_counts_submitted_and_in_flight_only(
+        client: httpx.AsyncClient, owner_conn: Any) -> None:
+    auth = await ready_user(client)
+    h, uid = auth["headers"], auth["user_id"]
+    await _set_automation(client, h, automation_mode="assisted", auto_prepare_applications=True,
+                          max_auto_prepare_per_run=5, daily_application_limit=1)
+    job = (await _picks(uid))[0]
+    out = await _prepare(client, h, job)
+    app_id = out["application"]["id"]
+    assert await _picks(uid) == []  # waiting for approval: it counts against today
+    _as_user(owner_conn, uid)
+    # Being prepared right now (started minutes ago): still counts.
+    owner_conn.execute("UPDATE applications SET status = 'analyzed' WHERE id = %s", (app_id,))
+    assert await _picks(uid) == []
+    # A run that stopped early (hours ago) does not use up the day.
+    owner_conn.execute("UPDATE applications SET status = 'failed', "
+                       "created_at = now() - interval '2 hours' WHERE id = %s", (app_id,))
+    assert len(await _picks(uid)) == 1
+    # Submitted today: counts, and the day's target is reached.
+    owner_conn.execute("UPDATE applications SET status = 'applied', submitted_at = now() "
+                       "WHERE id = %s", (app_id,))
+    assert await _picks(uid) == []
+    # Submitted yesterday: today starts fresh.
+    owner_conn.execute("UPDATE applications SET submitted_at = now() - interval '2 days' "
+                       "WHERE id = %s", (app_id,))
+    assert len(await _picks(uid)) == 1
+
+
+async def test_autonomous_auto_prepare_skips_forms_it_cannot_submit(
+        client: httpx.AsyncClient, owner_conn: Any) -> None:
+    auth = await ready_user(client)
+    h, uid = auth["headers"], auth["user_id"]
+    await _set_automation(client, h, automation_mode="assisted", auto_prepare_applications=True,
+                          max_auto_prepare_per_run=20, daily_application_limit=20)
+    job = (await _picks(uid))[0]
+    owner_conn.execute("UPDATE job_postings SET apply_url = 'https://careers.example.com/apply' "
+                       "WHERE id = %s", (job,))
+    assert job in await _picks(uid)  # assisted: the user can still apply by hand
+    await _set_automation(client, h, automation_mode="autonomous", current_password=PASSWORD)
+    assert job not in await _picks(uid)  # autonomous: no adapter, so it could never submit
