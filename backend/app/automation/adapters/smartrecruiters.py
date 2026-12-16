@@ -20,9 +20,11 @@ HOSTS = ("jobs.smartrecruiters.com", "careers.smartrecruiters.com")
 
 class SmartRecruitersAdapter(LabelDrivenAdapter):
     name: ClassVar[str] = "smartrecruiters"
-    form_selector: ClassVar[str] = "oc-oneclick-form, form, body"
-    submit_selector: ClassVar[str] = ("button[data-test=footer-submit], "
-                                      "button:text-matches('^\\\\s*(submit|send|apply)', 'i')")
+    form_selector: ClassVar[str] = "oc-oneclick-form, form"
+    # Anchored: "Apply with LinkedIn/Indeed" buttons must never count as the submit button.
+    submit_selector: ClassVar[str] = (
+        "button[data-test=footer-submit], "
+        "button:text-matches('^\\\\s*(submit|send)( application)?\\\\s*$', 'i')")
     next_selector: ClassVar[str | None] = (
         "button[data-test=footer-next], button:text-matches('^\\\\s*(next|continue)\\\\s*$', 'i')")
     confirmation_text: ClassVar[re.Pattern[str]] = re.compile(
@@ -46,6 +48,6 @@ class SmartRecruitersAdapter(LabelDrivenAdapter):
 
     async def fill_custom(self, page: Page, f: FilledField) -> bool:
         if f.name == "#confirm-email-input" or (f.kind == "email" and "confirm" in f.label.lower()):
-            await self.control(page, f.name).first.fill(f.value)
+            await (await self.control(page, f.name)).first.fill(f.value)
             return True
         return False

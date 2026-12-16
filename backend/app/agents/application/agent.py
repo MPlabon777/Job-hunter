@@ -304,6 +304,18 @@ async def _browse(deps: ApplyDeps, inp: ApplyInput, data: _Loaded, adapter: ATSA
                 if not step_map.complete or not await adapter.advance(page):
                     break
                 rec.log(f"Moved to step {step + 2} of the form")
+            # Checked again now the page is fully rendered and filled: a single-page app can
+            # show its CAPTCHA only after loading, and a form whose steps did not advance never
+            # reaches its submit button.
+            challenge = await adapter.detect_challenge(page)
+            if challenge:
+                rec.log("Stopped: captcha", level="warning")
+                return await _blocked(deps, inp, data, challenge.kind, challenge.detail)
+            if mapping.complete and not await adapter.submit_ready(page):
+                rec.log("The form's submit button never appeared", level="warning")
+                return await _blocked(deps, inp, data, "no_submit",
+                                      "The form did not reach its submit step. Please finish "
+                                      "this application yourself.")
             digest = preview_hash(url, mapping, docs)
             rec.log(f"Mapped {len(mapping.filled)} of {len(fields)} fields; "
                     f"{len(mapping.escalations)} need you",
@@ -448,33 +460,48 @@ async def _submit(deps: ApplyDeps, inp: ApplyInput, data: _Loaded, adapter: ATSA
     error: str | None = None
     limit = settings.submit_timeout_seconds
 
+    form_host = urlparse(page.url).hostname
+    pattern = getattr(adapter, "submit_request", None)
+    posted: list[str] = []  # POSTs to the employer's site during the click that could be it
+
+    def on_request(req: Any) -> None:
+        # Anything that could be the submission: with a known submission request, only that.
+        if req.method == "POST" and urlparse(req.url).hostname == form_host and (
+                pattern is None or pattern.search(req.url)):
+            posted.append(req.url)
+
+    def is_submission(r: Any) -> bool:
+        # Only a POST to the form's own site counts: CAPTCHA providers and analytics post to
+        # other hosts. Single-page apps also post other things to their own host (telemetry,
+        # autosave); when the adapter knows its submission request, wait for that one.
+        return bool(r.request.method == "POST" and urlparse(r.url).hostname == form_host
+                    and (pattern is None or pattern.search(r.url)))
+
     async def click_and_read() -> tuple[int, Any]:
-        pattern = getattr(adapter, "submit_request", None)
-
-        def is_submission(r: Any) -> bool:
-            # Single-page apps post other things too (analytics, autosave); when the adapter
-            # knows its submission request, wait for that one.
-            return bool(r.request.method == "POST" and (pattern is None or pattern.search(r.url)))
-
         async with page.expect_response(is_submission, timeout=limit * 1000) as resp:
             await adapter.submit(page)
         code = (await resp.value).status
         await page.wait_for_load_state("domcontentloaded", timeout=limit * 1000)
         return code, await adapter.read_confirmation(page)
 
+    page.on("request", on_request)
     try:
         # One overall deadline: a click can block while the site is slow to answer.
         status_code, confirmation = await asyncio.wait_for(click_and_read(), timeout=limit)
     except Exception as exc:  # timeout or crash after the click: outcome unknown
         error = type(exc).__name__ or "Timeout"
+    finally:
+        with contextlib.suppress(Exception):
+            page.remove_listener("request", on_request)
 
-    if not (confirmation and confirmation.confirmed) and status_code is None:
-        # No answer from the site. If it put up a CAPTCHA challenge instead (an invisible
-        # check that wanted more), nothing was sent: hand it to the user, never retry.
+    if not (confirmation and confirmation.confirmed):
+        # A CAPTCHA challenge instead of a confirmation (an invisible check that wanted
+        # more). Only when nothing at all was posted to the employer's site is it certain
+        # that nothing was sent: then hand it to the user. Otherwise it stays uncertain.
         challenge = None
         with contextlib.suppress(Exception):  # a page still loading answers nothing: skip
             challenge = await asyncio.wait_for(adapter.detect_challenge(page), timeout=2)
-        if challenge:
+        if challenge and not posted:
             async with await _session(deps, inp.user_id) as session:
                 app = await apps.get(session, inp.user_id, inp.application_id)
                 await apps.transition(session, app, S.READY_TO_SUBMIT, ACTOR,
@@ -497,7 +524,10 @@ async def _submit(deps: ApplyDeps, inp: ApplyInput, data: _Loaded, adapter: ATSA
             await session.commit()
             return ApplyOutput(outcome="applied", detail="Application submitted",
                                confirmation=info, preview_hash=digest)
-        if status_code is not None and 400 <= status_code < 500:
+        # A 4xx answer, or an answer after which the page shows the site's own error message
+        # (single-page apps reply 200 with an error), means the form was not accepted.
+        if status_code is not None and (400 <= status_code < 500 or (
+                confirmation is not None and confirmation.rejected)):
             detail = (confirmation.error if confirmation else None) or f"HTTP {status_code}"
             await apps.transition(session, app, S.FAILED, ACTOR,
                                   {"http_status": status_code, "error": detail[:300]})

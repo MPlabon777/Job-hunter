@@ -176,3 +176,77 @@ def test_adapters_recognize_real_hosts() -> None:
         assert adapter is not None and adapter.name == name, url
         assert can_submit_unattended(url) is unattended, url
     assert adapter_for("https://careers.example.com/apply") is None
+
+
+# --- review follow-ups: CAPTCHAs, site errors, multi-step edge cases, iCIMS guest forms ----
+
+async def test_invisible_captchas_never_stop_the_agent(client: httpx.AsyncClient,
+                                                       ats_url: str) -> None:
+    # A button-bound reCAPTCHA and an on-screen invisible reCAPTCHA frame ask nothing of a
+    # person: the agent fills and submits.
+    auth = await _user_with_family_job(client, ats_url, "lever", "invis-1")
+    out = await _approve_documents(client, auth)
+    assert out["application"]["status"] == "applied", out
+    assert len(mock_ats.SUBMISSIONS) == 1
+
+
+async def test_visible_captcha_on_the_form_stops_before_filling(client: httpx.AsyncClient,
+                                                                ats_url: str) -> None:
+    auth = await _user_with_family_job(client, ats_url, "lever", "captchav-1")
+    out = await _approve_documents(client, auth)
+    assert out["status"] == "halted" and "CAPTCHA" in out["halt_reason"], out
+    app_id = out["application"]["id"]
+    answers = (await client.get(f"/api/v1/applications/{app_id}/answers",
+                                headers=auth["headers"])).json()
+    assert answers == []  # nothing was filled
+    assert mock_ats.SUBMISSIONS == []
+
+
+async def test_site_error_after_submit_is_reported_not_left_uncertain(
+        client: httpx.AsyncClient, ats_url: str) -> None:
+    # Single-page apps answer 200 and show their own error; that is a rejection.
+    auth = await _user_with_family_job(client, ats_url, "workable", "reject-1")
+    out = await _approve_documents(client, auth)
+    assert out["application"]["status"] == "failed", out
+    detail = (await client.get(f"/api/v1/applications/{out['application']['id']}",
+                               headers=auth["headers"])).json()
+    events = " ".join(str(e) for e in detail.get("events", []))
+    assert "already applied" in events or "already applied" in str(out)
+    assert mock_ats.SUBMISSIONS == []
+
+
+async def test_required_question_on_step_two_goes_to_the_user(client: httpx.AsyncClient,
+                                                              ats_url: str) -> None:
+    auth = await _user_with_family_job(client, ats_url, "smartrecruiters", "extraq-1")
+    out = await _approve_documents(client, auth)
+    assert out["status"] == "halted" and "question" in out["halt_reason"], out
+    detail = (await client.get(f"/api/v1/applications/{out['application']['id']}",
+                               headers=auth["headers"])).json()
+    asked = detail["approvals"][0]
+    assert asked["kind"] == "questions"
+    labels = [q["label"] for q in asked["payload_snapshot"]["questions"]]
+    assert labels == ["How many years of Kafka consumer testing do you have?"]
+    assert mock_ats.SUBMISSIONS == []
+
+
+async def test_multi_step_assisted_preview_then_approval_submits(client: httpx.AsyncClient,
+                                                                 ats_url: str) -> None:
+    # Step two renders late; the approved preview is replayed and must match exactly.
+    auth = await _user_with_family_job(client, ats_url, "smartrecruiters", "slowstep-1",
+                                       mode="assisted")
+    out = await _approve_documents(client, auth)
+    assert out["status"] == "awaiting_submission_approval", out
+    r = await client.post(f"/api/v1/applications/{out['application']['id']}/submission/decision",
+                          headers=auth["headers"], json={"approved": True})
+    assert r.status_code == 200, r.text
+    assert r.json()["application"]["status"] == "applied", r.json()
+    assert len(mock_ats.SUBMISSIONS) == 1
+
+
+async def test_icims_guest_form_is_filled_but_never_picked_for_autonomous_runs(
+        client: httpx.AsyncClient, ats_url: str) -> None:
+    auth = await _user_with_family_job(client, ats_url, "icims", "guest-1", mode="assisted")
+    out = await _approve_documents(client, auth)
+    assert out["status"] == "awaiting_submission_approval", out
+    assert not can_submit_unattended(auth["job"]["apply_url"])
+    assert mock_ats.SUBMISSIONS == []

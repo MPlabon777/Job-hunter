@@ -33,7 +33,7 @@ class LeverAdapter(LabelDrivenAdapter):
         if f.name != "location":
             return False
         # Type the location, then take Lever's first suggestion when it offers one.
-        box = self.control(page, f.name).first
+        box = (await self.control(page, f.name)).first
         await box.fill(f.value)
         suggestion = page.locator(".dropdown-location, .location-dropdown li, "
                                   "[role=option]").first

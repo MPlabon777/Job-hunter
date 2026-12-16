@@ -39,8 +39,10 @@ EXTRACT_JS = r"""
     return out;
   };
   const deepFirst = (sel) => document.querySelector(sel) || deepAll(document, sel)[0] || null;
-  const form = (formSelector && deepFirst(formSelector)) || document.querySelector('form')
-    || document.body;
+  // Candidates in order of preference: the first one present wins.
+  const pick = (list) => { for (const sel of (list || '').split(',')) {
+    const hit = sel.trim() && deepFirst(sel.trim()); if (hit) return hit; } return null; };
+  const form = pick(formSelector) || document.querySelector('form') || document.body;
   if (!form) return [];
   const text = (el) => (el ? el.textContent.replace(/\s+/g, ' ').replace(/[*✱]/g, '').trim()
     : '');
@@ -74,7 +76,10 @@ EXTRACT_JS = r"""
       || el.getAttribute('placeholder') || el.name || el.id;
   };
   // The question a group of radios or checkboxes answers: its legend, its radiogroup's label,
-  // or the first label-like text in the nearest ancestor that holds more than the options.
+  // or the nearest label-like text that comes before the group inside a container holding
+  // only this group's controls. Climbing stops at a container that holds another question's
+  // controls, so a group can never take a neighbouring question's label (and answer); with
+  // no label found, the name stands and the question goes to the user.
   const groupLabel = (el, optionTexts) => {
     const legend = text(el.closest('fieldset')?.querySelector('legend'));
     if (legend) return legend;
@@ -83,16 +88,21 @@ EXTRACT_JS = r"""
       const l = labelled(group) || group.getAttribute('aria-label');
       if (l) return l;
     }
+    const foreign = (node) => [...node.querySelectorAll('input, select, textarea')].some(
+      (c) => c.name !== el.name && c.type !== 'hidden');
     let node = el.parentElement;
     for (let depth = 0; node && node !== form.parentElement && depth < 6; depth++) {
-      const cands = node.querySelectorAll(
-        'label, legend, [class*=label], [class*=question], [class*=title], h3, h4, p, span, div');
+      if (foreign(node)) break;
+      let best = '';
+      const cands = node.querySelectorAll('label, legend, [class*=label], [class*=question], '
+        + '[class*=title], h3, h4, p, span, div');
       for (const c of cands) {
-        if (c.contains(el)) continue;
+        if (c.contains(el) || c.querySelector('input, select, textarea')) continue;
+        if (!(c.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
         const t = text(c);
-        if (t && t.length > 2 && t.length < 400 && !optionTexts.includes(t)
-            && !c.querySelector('input')) return t;
+        if (t && t.length > 2 && t.length < 400 && !optionTexts.includes(t)) best = t;
       }
+      if (best) return best;
       node = node.parentElement;
     }
     return el.name;
@@ -139,8 +149,13 @@ EXTRACT_JS = r"""
 """
 
 
+def css_string(value: str) -> str:
+    """Escape a value for use inside a double-quoted CSS attribute selector."""
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\a ")
+
+
 def locator_for(key: str) -> str:
     """CSS for a field key from EXTRACT_JS: a name, or "#" + id for a control without one."""
     if key.startswith("#"):
-        return f'[id="{key[1:]}"]'
-    return f'[name="{key}"]'
+        return f'[id="{css_string(key[1:])}"]'
+    return f'[name="{css_string(key)}"]'

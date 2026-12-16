@@ -88,8 +88,10 @@ mock ATS. Before setting `LIVE_SUBMISSION_ENABLED=true`:
 
 1. Get explicit written approval from the account owner and confirm that the target
    sites' terms allow automated applications.
-2. Test the Greenhouse adapter against a staging or test posting you control. It was
-   written to Greenhouse's public form structure but never run against live Greenhouse.
+2. Test the ATS adapters against a staging or test posting you control where you can.
+   Lever, Ashby, Workable and SmartRecruiters were built from live forms' structure and the
+   others from their public structure, but none has yet submitted to a live employer (see
+   [daily-autopilot.md](daily-autopilot.md#supported-application-forms)).
 3. Keep every user in assisted mode at first. Autonomous mode is opt-in per user, needs
    the password, and is bounded by the daily and total limits.
 4. Watch the first submissions on the **Applications** page and in the audit log.

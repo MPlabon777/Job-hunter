@@ -15,7 +15,7 @@ from typing import ClassVar
 from playwright.async_api import Locator, Page
 
 from app.automation.adapters.base import LabelDrivenAdapter, host_matches, mock_family_match
-from app.automation.fields import FormField
+from app.automation.fields import FormField, css_string
 from app.automation.mapping import FilledField
 
 HOSTS = ("jobs.ashbyhq.com",)
@@ -100,7 +100,8 @@ class AshbyAdapter(LabelDrivenAdapter):
         return [FormField.model_validate(r) for r in await page.evaluate(EXTRACT_ASHBY_JS)]
 
     def _entry(self, page: Page, key: str) -> Locator:
-        return page.locator(f'.ashby-application-form-field-entry[data-field-path="{key}"]')
+        return page.locator(".ashby-application-form-field-entry"
+                            f'[data-field-path="{css_string(key)}"]')
 
     async def fill_custom(self, page: Page, f: FilledField) -> bool:
         entry = self._entry(page, f.name)
@@ -108,7 +109,8 @@ class AshbyAdapter(LabelDrivenAdapter):
             await entry.locator("input[type=file]").first.set_input_files(f.value)
             return True
         if f.kind == "radio" and await entry.locator(".ashby-application-form-input-yesno").count():
-            await entry.locator(f'[data-option="{f.value.strip().lower()}"]').first.click()
+            choice = css_string(f.value.strip().lower())
+            await entry.locator(f'[data-option="{choice}"]').first.click()
             return True
         if f.kind == "radio":
             option = entry.locator("label").filter(has_text=re.compile(

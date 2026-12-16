@@ -8,7 +8,14 @@ types, names and ids, label placement, widgets, multi-step flow, the submission 
 the confirmation text. Nothing here talks to a real employer.
 
 Job id prefixes:
-    challenge-*   clicking submit shows a CAPTCHA challenge instead of submitting
+    challenge-*   clicking submit shows a CAPTCHA challenge instead of submitting (Lever, Ashby)
+    captchav-*    a visible CAPTCHA checkbox on the form from the start (Lever)
+    invis-*       only invisible CAPTCHAs: a button-bound reCAPTCHA and an invisible reCAPTCHA
+                  frame, which must not stop the agent (Lever)
+    reject-*      the site answers 200 with its own error message (Workable)
+    extraq-*      step two adds a required question no saved answer covers (SmartRecruiters)
+    slowstep-*    step two renders 800 ms after Next is clicked (SmartRecruiters)
+    guest-*       iCIMS without sign-in: a plain application form
     anything      the normal flow
 """
 
@@ -63,7 +70,7 @@ async def _form_data(request: Request) -> tuple[dict[str, str], dict[str, str]]:
     return fields, files
 
 
-@router.get("/static/{name}", response_class=HTMLResponse)
+@router.get("/static/{name:path}", response_class=HTMLResponse)
 async def static_frame(name: str) -> HTMLResponse:
     return HTMLResponse("<!doctype html><p>widget</p>")
 
@@ -85,6 +92,15 @@ def _lever_q(name: str, question: str, options: list[str], kind: str = "radio",
 async def lever_form(job_id: str) -> HTMLResponse:
     challenge = job_id.startswith("challenge-")
     card = "cards[5b1c][field0]"
+    widgets = ""
+    if job_id.startswith("captchav-"):
+        widgets = ('<iframe src="/static/hcaptcha?frame=checkbox" width="300" height="78" '
+                   'title="hCaptcha checkbox"></iframe>')
+    if job_id.startswith("invis-"):
+        widgets = ('<button type="button" class="g-recaptcha" data-sitekey="mock" '
+                   'data-callback="onSubmit" style="display:none">verify</button>'
+                   '<iframe src="/static/recaptcha/api2/anchor?ar=1&k=mock&size=invisible" '
+                   'width="256" height="60" style="position:fixed;bottom:0;right:0"></iframe>')
     body = f"""<h2>Submit your application</h2>
 <form id="application-form" method="POST" action="/lever-mock/jobs/{job_id}"
       enctype="multipart/form-data">
@@ -118,6 +134,7 @@ async def lever_form(job_id: str) -> HTMLResponse:
 </ul>
 <textarea name="comments" id="additional-information"></textarea>
 <div class="h-captcha" data-size="invisible" data-sitekey="mock"></div>
+{widgets}
 <button type="button" id="btn-submit" class="template-btn-submit">Submit application</button>
 </form>
 {CHALLENGE_JS}
@@ -147,8 +164,8 @@ document.getElementById('btn-submit').addEventListener('click', () => {{
 @router.post("/lever-mock/jobs/{job_id}")
 async def lever_submit(job_id: str, request: Request) -> Any:
     fields, files = await _form_data(request)
-    missing = [k for k in ("name", "email", "location", "cards[5b1c][field0]",
-                           "cards[5b1c][field1]") if not fields.get(k)]
+    missing = [k for k in ("name", "email", "location", "selectedLocation",
+                           "cards[5b1c][field0]", "cards[5b1c][field1]") if not fields.get(k)]
     if "resume" not in files:
         missing.append("resume")
     if missing:
@@ -207,7 +224,8 @@ async def ashby_form(job_id: str) -> HTMLResponse:
 <button type="button" class="ashby-application-form-submit-button">Submit Application</button>
 </div></div>
 <textarea name="g-recaptcha-response" style="display:none"></textarea>
-<iframe src="/static/recaptcha?anchor=1&size=invisible" width="256" height="60"
+<iframe src="/static/recaptcha/enterprise/anchor?ar=1&k=mock&size=invisible" width="256"
+        height="60"
         style="visibility:hidden;position:absolute;top:-999px"></iframe>
 {CHALLENGE_JS}
 <script>
@@ -309,6 +327,7 @@ document.querySelector('form').addEventListener('submit', async (e) => {{
   const fd = new FormData(e.target);
   fd.append('job', '{html.escape(job_id)}');
   const file = document.getElementById('input_files_input_abc').files[0];
+  // (reject-* jobs: the server answers 200 with an error message)
   if (file) fd.append('resume', file);
   const r = await fetch('/workable-mock/api/apply', {{method: 'POST', body: fd}});
   const data = await r.json();
@@ -329,6 +348,8 @@ async def workable_submit(request: Request) -> JSONResponse:
         missing.append("resume")
     if missing:
         return JSONResponse({"ok": False, "error": "Missing: " + ", ".join(missing)})
+    if fields["job"].startswith("reject-"):
+        return JSONResponse({"ok": False, "error": "You have already applied for this job."})
     _record("workable", fields.pop("job"), fields, files)
     return JSONResponse({"ok": True})
 
@@ -344,6 +365,10 @@ async def sr_posting(job_id: str) -> RedirectResponse:
 async def sr_form(job_id: str) -> HTMLResponse:
     body = f"""<oc-oneclick-form></oc-oneclick-form>
 <script>
+const EXTRA = {'true' if job_id.startswith("extraq-") else 'false'}
+  ? '<label for="q-years">How many years of Kafka consumer testing do you have?*</label>'
+    + '<textarea id="q-years" required></textarea>' : '';
+const STEP2_DELAY = {800 if job_id.startswith("slowstep-") else 0};
 const STEP1 = `
   <label for="first-name-input">First name*</label><input id="first-name-input" required>
   <label for="last-name-input">Last name*</label><input id="last-name-input" required>
@@ -362,6 +387,7 @@ const STEP2 = `
   <label for="q-sponsor">{SPONSOR_Q}</label>
   <select id="q-sponsor" required><option value="">Select</option><option>Yes</option>
     <option>No</option></select>
+  ${{EXTRA}}
   <button type="button" data-test="footer-submit">Submit</button>
   <div class="result"></div>`;
 customElements.define('oc-oneclick-form', class extends HTMLElement {{
@@ -375,6 +401,8 @@ customElements.define('oc-oneclick-form', class extends HTMLElement {{
                         'confirm-email-input']) data.append(id, root.getElementById(id).value);
       const f = root.getElementById('spl-dropzone-file-input-1').files[0];
       if (f) data.append('resume', f);
+      root.innerHTML = '<p>Loading…</p>';
+      setTimeout(() => {{
       root.innerHTML = STEP2;
       root.querySelector('[data-test=footer-submit]').addEventListener('click', async () => {{
         const auth = root.querySelector('input[name=q-auth]:checked');
@@ -385,6 +413,7 @@ customElements.define('oc-oneclick-form', class extends HTMLElement {{
         root.innerHTML = out.ok ? '<h2>Thank you for applying!</h2>'
                                 : '<div role="alert">' + out.error + '</div>';
       }});
+      }}, STEP2_DELAY);
     }});
   }}
 }});
@@ -487,9 +516,20 @@ async def workday_form(job_id: str) -> HTMLResponse:
 async def icims_form(job_id: str) -> HTMLResponse:
     if job_id.startswith("guest-"):
         return _page("iCIMS", f'<form id="icims_form" method="post" action="/icims-mock/jobs/'
-                              f'{job_id}"><label for="fn">First Name</label><input id="fn" '
-                              'name="firstname" required><button type="submit">Submit</button>'
+                              f'{job_id}" enctype="multipart/form-data"><label for="fn">First '
+                              'Name</label><input id="fn" name="firstname" required>'
+                              '<label for="cv">Resume</label><input id="cv" name="resume" '
+                              'type="file" required><button type="submit">Submit</button>'
                               "</form>")
     return _page("iCIMS", '<h2>Candidate Login</h2><form><label for="e">Email</label>'
                           '<input id="e" type="email"><label for="p">Password</label>'
                           '<input id="p" type="password"><button>Log In</button></form>')
+
+
+@router.post("/icims-mock/jobs/{job_id}")
+async def icims_submit(job_id: str, request: Request) -> Any:
+    fields, files = await _form_data(request)
+    if not fields.get("firstname") or "resume" not in files:
+        return _page("Error", '<div class="error">Please fill in every required field.</div>')
+    _record("icims", job_id, fields, files)
+    return _page("Thank you", "<h2>Thank you for applying!</h2>")

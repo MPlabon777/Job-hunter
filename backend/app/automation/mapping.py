@@ -116,10 +116,19 @@ class MappingResult(BaseModel):
         return not any(e.required for e in self.escalations)
 
 
+# Consent that goes beyond processing this application (marketing, texts, being kept for
+# other roles) is never covered by a saved privacy consent: it goes to the user.
+BEYOND_APPLICATION = re.compile(r"marketing|newsletter|\bsms\b|text messages?|promotional|"
+                                r"future (roles|opportunities|openings|positions|vacancies)|"
+                                r"talent (pool|community)|third.part(y|ies)", re.I)
+
+
 def canonical_key(f: FormField) -> str | None:
     for text in (f.label, f.name.replace("_", " ")):
         for key, pattern in CANONICAL:
             if pattern.search(text):
+                if key == "privacy_consent" and BEYOND_APPLICATION.search(text):
+                    return None
                 return key
     return None
 

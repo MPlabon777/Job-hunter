@@ -5,6 +5,7 @@ how to tell a CAPTCHA or sign-in wall apart from a form, which button submits, a
 confirmation looks like. Field discovery and filling are shared.
 """
 
+import contextlib
 import re
 from typing import ClassVar, Protocol
 from urllib.parse import urlparse
@@ -28,6 +29,7 @@ class Confirmation(BaseModel):
     url: str
     message: str | None = None
     error: str | None = None
+    rejected: bool = False  # the site showed its own error message: the form was not accepted
 
 
 class StatusCheck(BaseModel):
@@ -51,6 +53,7 @@ class ATSAdapter(Protocol):
     async def fill(self, page: Page, filled: list[FilledField]) -> list[str]: ...
     async def advance(self, page: Page) -> bool: ...
     async def submit(self, page: Page) -> None: ...
+    async def submit_ready(self, page: Page) -> bool: ...
     async def detect_challenge(self, page: Page) -> Blocker | None: ...
     async def read_confirmation(self, page: Page) -> Confirmation: ...
     async def check_status(self, job_url: str, email: str) -> StatusCheck: ...
@@ -61,8 +64,9 @@ class ATSAdapter(Protocol):
 # non-interactive mode) ask nothing of the person and are not blockers: the page runs them
 # itself, and if the site then wants a challenge solved, detect_challenge sees it after the
 # click and the agent stops and asks the user. Agents never solve or bypass a challenge.
-VISIBLE_WIDGETS = (".g-recaptcha:not([data-size=invisible])",
-                   ".h-captcha:not([data-size=invisible])",
+# Button-bound widgets (<button class="g-recaptcha" data-callback>) are invisible by design.
+VISIBLE_WIDGETS = ("div.g-recaptcha:not([data-size=invisible])",
+                   "div.h-captcha:not([data-size=invisible])",
                    ".cf-turnstile:not([data-appearance=interaction-only]):not([data-execution=execute])")
 CHALLENGE_FRAMES = ("iframe[src*='recaptcha'][src*='/anchor']:not([src*='size=invisible'])",
                     "iframe[src*='recaptcha'][src*='/bframe']",
@@ -191,8 +195,17 @@ class LabelDrivenAdapter:
                 r["kind"] = "text"  # month, week, datetime-local...: typed as text
         return [FormField.model_validate(r) for r in raw]
 
-    def control(self, page: Page, key: str) -> Locator:
-        return page.locator(self.form_selector).first.locator(locator_for(key))
+    async def form(self, page: Page) -> Locator:
+        """The form container. form_selector lists candidates in order of preference: the
+        first one present wins (a plain selector list would match in page order)."""
+        for sel in (part.strip() for part in self.form_selector.split(",")):
+            loc = page.locator(sel)
+            if await loc.count():
+                return loc.first
+        return page.locator("body")
+
+    async def control(self, page: Page, key: str) -> Locator:
+        return (await self.form(page)).locator(locator_for(key))
 
     async def fill(self, page: Page, filled: list[FilledField]) -> list[str]:
         """Fill fields; return the labels that could not be filled."""
@@ -201,7 +214,7 @@ class LabelDrivenAdapter:
             try:
                 if await self.fill_custom(page, f):
                     continue
-                ctl = self.control(page, f.name)
+                ctl = await self.control(page, f.name)
                 if f.kind == "file":
                     await ctl.first.set_input_files(f.value)
                 elif f.kind == "select":
@@ -229,22 +242,39 @@ class LabelDrivenAdapter:
         """Hook for site widgets (yes/no buttons, autocompletes). True when handled."""
         return False
 
+    async def _step_keys(self, page: Page) -> list[str]:
+        return [f.name for f in await self.extract_fields(page)]
+
     async def advance(self, page: Page) -> bool:
-        """On a multi-step form, go to the next step. True when a new step is showing."""
+        """On a multi-step form, go to the next step. True only when a different step is now
+        showing: a step the site refused to leave (validation) ends the loop."""
         if not self.next_selector:
             return False
-        if await _visible(page, self.submit_selector):
+        if await self.submit_ready(page):
             return False
         nxt = page.locator(self.next_selector)
         if not await nxt.count() or not await nxt.first.is_visible():
             return False
+        before = await self._step_keys(page)
         await nxt.first.click()
-        await page.wait_for_load_state("domcontentloaded")
-        await page.wait_for_timeout(500)
-        return True
+        for _ in range(40):  # up to ~10 s for the next step to render
+            await page.wait_for_timeout(250)
+            with contextlib.suppress(Exception):  # mid-navigation: try again
+                after = await self._step_keys(page)
+                if after and after != before:
+                    return True
+        return False
+
+    async def submit_ready(self, page: Page) -> bool:
+        """The submit button is on screen (the form reached its last step)."""
+        button = (await self.form(page)).locator(self.submit_selector).first
+        try:
+            return await button.count() > 0 and await button.is_visible()
+        except Exception:  # noqa: BLE001 - detached mid-render
+            return False
 
     async def submit(self, page: Page) -> None:
-        await page.locator(self.form_selector).first.locator(self.submit_selector).first.click()
+        await (await self.form(page)).locator(self.submit_selector).first.click()
 
     async def read_confirmation(self, page: Page) -> Confirmation:
         body = await page_text(page)
@@ -264,7 +294,8 @@ class LabelDrivenAdapter:
         error = None
         if await page.locator(self.error_selector).count():
             error = (await page.locator(self.error_selector).first.inner_text()).strip()[:300]
-        return Confirmation(confirmed=False, url=page.url, error=error or body[:300])
+        return Confirmation(confirmed=False, url=page.url, error=error or body[:300],
+                            rejected=bool(error))
 
     async def check_status(self, job_url: str, email: str) -> StatusCheck:
         return StatusCheck(submitted=None, detail=f"{self.name} offers no way to look up an "

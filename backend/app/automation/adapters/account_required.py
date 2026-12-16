@@ -78,4 +78,6 @@ class ICIMSAdapter(_AccountRequired):
     system: ClassVar[str] = "iCIMS"
     hosts: ClassVar[tuple[str, ...]] = ("icims.com",)
     guest_forms: ClassVar[bool] = True
-    form_selector: ClassVar[str] = "form#icims_form, form"
+    # Only the page's own application form: iCIMS often embeds the form in an iframe, and
+    # an outer search form must never be mistaken for it (no form here: the user applies).
+    form_selector: ClassVar[str] = "form#icims_form"

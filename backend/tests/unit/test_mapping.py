@@ -145,3 +145,25 @@ def test_saved_answer_with_preferences_picks_the_most_specific_offered() -> None
     # A text box gets the first preference.
     r = map_fields([f("q", "Race/Ethnicity", "text", True)], ctx)
     assert r.filled[0].value == "South Asian"
+
+
+def test_privacy_consent_never_covers_marketing_or_talent_pools() -> None:
+    consent = SavedAnswer(key="privacy_consent", question="I consent to processing",
+                          answer="Yes", reuse_allowed=True)
+    ctx = MappingContext(answers=[consent])
+    plain = f("privacy", "I consent to the processing of my personal data in line with the "
+                          "privacy notice.", "checkbox", required=True)
+    marketing = f("mkt", "I agree to receive marketing emails and SMS; see our privacy policy.",
+                   "checkbox")
+    pool = f("pool", "I consent to my personal data being kept in the talent pool for future "
+                      "opportunities.", "checkbox", required=True)
+    result = map_fields([plain, marketing, pool], ctx)
+    assert [x.name for x in result.filled] == ["privacy"]
+    assert [x.name for x in result.escalations] == ["pool"]
+
+
+def test_field_keys_are_escaped_in_selectors() -> None:
+    from app.automation.fields import locator_for
+
+    assert locator_for('cards[a"b]') == '[name="cards[a\\"b]"]'
+    assert locator_for("#x\\y") == '[id="x\\\\y"]'
