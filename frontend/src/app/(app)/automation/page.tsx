@@ -96,7 +96,7 @@ export default function AutomationPage() {
               <input type="checkbox" checked={mode !== "research_only" && autoPrepare} disabled={mode === "research_only"}
                 onChange={(e) => setAutoPrepare(e.target.checked)} />
               Prepare applications for new top matches automatically
-              <span className="small muted">After each scheduled search, tailor a resume and cover letter for the best new jobs at or above your minimum score. Off in research-only mode.</span>
+              <span className="small muted">After each scheduled search, tailor a resume and cover letter for the best recent jobs at or above your minimum score, topping the day up to your daily limit. Jobs you already applied to, reposts of them and the same role at the same company are never picked again. Off in research-only mode.</span>
             </label>
             <label>Most applications to prepare per run<input type="number" min={0} max={20} value={perRun} disabled={mode === "research_only" || !autoPrepare} onChange={(e) => setPerRun(Number(e.target.value))} /></label>
             <label className="check-block">
