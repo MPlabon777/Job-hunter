@@ -16,7 +16,8 @@ default and is switched on per user.
    - never a job that already has an application, a repost or cross-board copy of one
      (same company, title and location), the same title at the same company in another
      location, or a job you dismissed;
-   - in autonomous mode, only jobs whose form has a supported adapter (Greenhouse today).
+   - in autonomous mode, only jobs whose form it can fill and submit without you signing
+     in (see "Supported application forms" below).
 3. **Top up to the daily limit.** The **daily application limit** is the day's target and its
    cap. A run prepares at most "most applications per run", and never more than the limit
    minus what today already used: applications submitted today plus those still on their
@@ -55,15 +56,45 @@ Dashboard:
    **Approve generated documents without asking** on (needs your password).
 4. Before the first run, record jobs you already applied to outside the app (the browser
    extension's **I submitted this** button) so they are never picked.
+5. Many forms ask you to consent to the employer processing your application data. Save a
+   reusable answer with the key `privacy_consent` and the answer `Yes` on your Profile page if
+   you agree; without it those applications stop and ask you. Consent to marketing, texts or
+   talent pools is never ticked for you.
 
 **Pause all automation** on the Automation page stops everything at the next step.
 
+## Supported application forms
+
+| System | Submits on its own | Checked against |
+|---|---|---|
+| Greenhouse | yes | its public form structure |
+| Lever | yes | a live Lever form (Dec 2026) |
+| Ashby | yes | a live Ashby form (Dec 2026) |
+| Workable | yes | a live Workable form (Dec 2026) |
+| SmartRecruiters (two-step forms) | yes | a live SmartRecruiters form (Dec 2026) |
+| BambooHR | yes | its usual public structure, not yet a live form |
+| Jobvite (multi-page forms) | yes | its usual public structure, not yet a live form |
+| iCIMS | only guest forms on the employer's own page, in assisted mode | its usual structure |
+| Workday, Oracle Taleo | no: they need a candidate account | |
+
+Every system is tested end to end against a look-alike test site (`backend/mock_sites/
+ats_families.py`). None has yet submitted to a real employer: watch the first live day.
+
+CAPTCHAs: invisible, score-based checks (invisible reCAPTCHA, invisible hCaptcha, Cloudflare
+Turnstile when it shows nothing) are left to run as they do for anyone. When a site shows a
+CAPTCHA a person must solve, before or after Submit, the agent stops, sends nothing more, and
+asks you to finish that application. It never solves or bypasses one. Many sites challenge
+automated browsers more often, so expect some applications to come back to you.
+
+Account walls: Workday, Taleo and most iCIMS employers need you to sign in or create an
+account. The agent never does either; those jobs are skipped in autonomous mode, and in
+assisted mode they come to you with a note to apply yourself (the browser extension fills
+the form in your own browser).
+
 ## Limits to know
 
-- Only Greenhouse forms are submitted automatically today. Lever, Ashby and other ATSs
-  are found and scored, but in autonomous mode they are skipped; in assisted mode they are
-  prepared and you apply with the browser extension.
-- The Greenhouse adapter has not yet been run against live Greenhouse boards. Watch the
-  first day's submissions on the Applications page.
+- No adapter has submitted to a live employer yet. Watch the first day's submissions on
+  the Applications page; the first CAPTCHA or account wall on a site shows up there as a
+  request for you.
 - If fewer than 10 recent jobs pass your rules on a given day, fewer than 10 go out. Widen
   titles, locations or the freshness window, or lower the minimum score.

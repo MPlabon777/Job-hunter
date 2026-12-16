@@ -37,6 +37,13 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 app = FastAPI(title="Mock ATS", docs_url=None, redoc_url=None)
 SUBMISSIONS: list[dict[str, Any]] = []
 
+# Look-alikes of real ATS families (/<family>-mock/...), registered before the generic
+# /{board}/jobs/{job_id} route so they take precedence. They record into the same list.
+from mock_sites import ats_families  # noqa: E402
+
+ats_families.SUBMISSIONS = SUBMISSIONS
+app.include_router(ats_families.router)
+
 STYLE = """<style>body{font-family:sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem}
 label{display:block;margin:.8rem 0 .2rem}input,select,textarea{width:100%;padding:.4rem}
 input[type=radio],input[type=checkbox]{width:auto;margin-right:.4rem}
