@@ -30,6 +30,12 @@ SENSITIVE = re.compile(
 # `question_key` of saved answers, so a saved "work_authorization" answer fills any
 # "Are you legally authorized to work in..." question.
 CANONICAL: list[tuple[str, re.Pattern[str]]] = [
+    # Consent to the employer processing the application's personal data. Ticked only from
+    # the user's own saved "privacy_consent" answer, never by default.
+    ("privacy_consent", re.compile(r"\b(i (consent|agree|acknowledge|accept))\b.{0,120}"
+                                   r"(privacy|personal (data|information)|data protection|"
+                                   r"processing)|privacy (policy|notice).{0,40}(consent|agree)",
+                                   re.I)),
     ("first_name", re.compile(r"^(legal )?first name|given name|^first$", re.I)),
     ("last_name", re.compile(r"^(legal )?last name|surname|family name|^last$", re.I)),
     ("full_name", re.compile(r"^(full |legal )?name$", re.I)),
@@ -261,7 +267,9 @@ def map_fields(fields: list[FormField], ctx: MappingContext) -> MappingResult:
             escalate("Sensitive question: answered only by you")
             continue
 
-        if key in profile_values and f.kind != "textarea":
+        # Profile values go into text boxes; a textarea takes only a link (some sites ask for
+        # LinkedIn or GitHub in one), never free text built from the profile.
+        if key in profile_values and (f.kind != "textarea" or key in ("linkedin", "portfolio")):
             value = profile_values[key]
             if value:
                 fill(value, "profile", key)

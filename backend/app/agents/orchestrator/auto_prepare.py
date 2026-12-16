@@ -16,8 +16,8 @@ towards the user's daily application limit, which acts as both the daily target 
   title and location, e.g. a repost under a new id) has an application, or when the user
   already has an application for the same title at the same company. Dismissed and
   excluded jobs are skipped too.
-* Autonomous mode only picks jobs whose application form has a supported adapter, since
-  those are the only ones it could submit.
+* Autonomous mode only picks jobs whose application form it can fill and submit without
+  the user signing in (not Workday, Taleo or account-only iCIMS sites).
 
 Preparing means tailoring documents (and, in assisted mode, stopping for approval). Whether
 anything is then submitted is decided later by the orchestrator under the user's mode, and
@@ -31,7 +31,7 @@ from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.automation.adapters.registry import adapter_for
+from app.automation.adapters.registry import can_submit_unattended
 from app.db.enums import ApplicationStatus as S
 from app.db.enums import AutomationMode, JobStatus, UserJobStateValue
 from app.db.models import Application, JobMatch, JobPosting, UserJobState, UserPreferences
@@ -113,7 +113,7 @@ async def candidates(session: AsyncSession, user_id: uuid.UUID, *,
         key = (company_id, normalize_title(title)) if company_id is not None else None
         if key is not None and key in applied:
             continue  # same role at the same company, already applied or on its way
-        if autonomous and adapter_for(apply_url or "") is None:
+        if autonomous and not can_submit_unattended(apply_url or ""):
             continue
         chosen.append(job_id)
         if key is not None:

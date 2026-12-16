@@ -66,6 +66,7 @@ from app.services.notifications import notify
 from app.services.storage import Storage
 
 log = get_logger(__name__)
+MAX_STEPS = 6  # pages of a multi-step form, at most
 ACTOR = "application_agent"
 # How long after an unconfirmed submission a "no record" answer from the ATS is trusted.
 UNCERTAIN_GRACE = timedelta(minutes=10)
@@ -278,13 +279,31 @@ async def _browse(deps: ApplyDeps, inp: ApplyInput, data: _Loaded, adapter: ATSA
             if blocker:
                 rec.log(f"Stopped: {blocker.kind}", level="warning")
                 return await _blocked(deps, inp, data, blocker.kind, blocker.detail)
-            fields = await adapter.extract_fields(page)
-            mapping = map_fields(fields, data.ctx)
-            not_filled = await adapter.fill(page, mapping.filled)
-            for label in not_filled:
-                mapping.escalations.append(Escalation(name=label, label=label, required=True,
-                                                      reason="Could not be filled on the page"))
-                mapping.filled = [f for f in mapping.filled if f.label != label]
+            fields: list[Any] = []
+            mapping = MappingResult()
+            # Multi-step forms: fill each step, then move on, until the submit step shows or
+            # a step needs the user. Single-page forms run this once.
+            for step in range(MAX_STEPS):
+                if step:
+                    blocker = await adapter.detect_blocker(page)
+                    if blocker:
+                        rec.log(f"Stopped on step {step + 1}: {blocker.kind}", level="warning")
+                        return await _blocked(deps, inp, data, blocker.kind, blocker.detail)
+                step_fields = await adapter.extract_fields(page)
+                step_map = map_fields(step_fields, data.ctx)
+                not_filled = await adapter.fill(page, step_map.filled)
+                for label in not_filled:
+                    step_map.escalations.append(Escalation(
+                        name=label, label=label, required=True,
+                        reason="Could not be filled on the page"))
+                    step_map.filled = [f for f in step_map.filled if f.label != label]
+                fields += step_fields
+                mapping.filled += step_map.filled
+                mapping.escalations += step_map.escalations
+                mapping.skipped_optional += step_map.skipped_optional
+                if not step_map.complete or not await adapter.advance(page):
+                    break
+                rec.log(f"Moved to step {step + 2} of the form")
             digest = preview_hash(url, mapping, docs)
             rec.log(f"Mapped {len(mapping.filled)} of {len(fields)} fields; "
                     f"{len(mapping.escalations)} need you",
@@ -430,8 +449,14 @@ async def _submit(deps: ApplyDeps, inp: ApplyInput, data: _Loaded, adapter: ATSA
     limit = settings.submit_timeout_seconds
 
     async def click_and_read() -> tuple[int, Any]:
-        async with page.expect_response(lambda r: r.request.method == "POST",
-                                        timeout=limit * 1000) as resp:
+        pattern = getattr(adapter, "submit_request", None)
+
+        def is_submission(r: Any) -> bool:
+            # Single-page apps post other things too (analytics, autosave); when the adapter
+            # knows its submission request, wait for that one.
+            return bool(r.request.method == "POST" and (pattern is None or pattern.search(r.url)))
+
+        async with page.expect_response(is_submission, timeout=limit * 1000) as resp:
             await adapter.submit(page)
         code = (await resp.value).status
         await page.wait_for_load_state("domcontentloaded", timeout=limit * 1000)
@@ -442,6 +467,21 @@ async def _submit(deps: ApplyDeps, inp: ApplyInput, data: _Loaded, adapter: ATSA
         status_code, confirmation = await asyncio.wait_for(click_and_read(), timeout=limit)
     except Exception as exc:  # timeout or crash after the click: outcome unknown
         error = type(exc).__name__ or "Timeout"
+
+    if not (confirmation and confirmation.confirmed) and status_code is None:
+        # No answer from the site. If it put up a CAPTCHA challenge instead (an invisible
+        # check that wanted more), nothing was sent: hand it to the user, never retry.
+        challenge = None
+        with contextlib.suppress(Exception):  # a page still loading answers nothing: skip
+            challenge = await asyncio.wait_for(adapter.detect_challenge(page), timeout=2)
+        if challenge:
+            async with await _session(deps, inp.user_id) as session:
+                app = await apps.get(session, inp.user_id, inp.application_id)
+                await apps.transition(session, app, S.READY_TO_SUBMIT, ACTOR,
+                                      {"reason": "captcha challenge after submit click"})
+                await session.commit()
+            rec.log("The site asked for a CAPTCHA; nothing was sent", level="warning")
+            return await _blocked(deps, inp, data, challenge.kind, challenge.detail)
 
     async with await _session(deps, inp.user_id) as session:
         app = await apps.get(session, inp.user_id, inp.application_id)

@@ -9,11 +9,12 @@ import re
 from typing import ClassVar, Protocol
 from urllib.parse import urlparse
 
-from playwright.async_api import Page
+from playwright.async_api import Locator, Page
 from pydantic import BaseModel
 
-from app.automation.fields import EXTRACT_JS, FormField
+from app.automation.fields import EXTRACT_JS, FormField, locator_for
 from app.automation.mapping import FilledField
+from app.core.config import get_settings
 
 
 class Blocker(BaseModel):
@@ -39,33 +40,104 @@ class StatusCheck(BaseModel):
 
 class ATSAdapter(Protocol):
     name: ClassVar[str]
+    # False where the site needs an account before applying (Workday, Taleo...): agents can
+    # never finish those alone, so autonomous runs do not pick them.
+    unattended: ClassVar[bool]
 
     def matches(self, url: str) -> bool: ...
     async def verify_destination(self, page: Page, expected_url: str) -> str | None: ...
     async def detect_blocker(self, page: Page) -> Blocker | None: ...
     async def extract_fields(self, page: Page) -> list[FormField]: ...
     async def fill(self, page: Page, filled: list[FilledField]) -> list[str]: ...
+    async def advance(self, page: Page) -> bool: ...
     async def submit(self, page: Page) -> None: ...
+    async def detect_challenge(self, page: Page) -> Blocker | None: ...
     async def read_confirmation(self, page: Page) -> Confirmation: ...
     async def check_status(self, job_url: str, email: str) -> StatusCheck: ...
 
 
-CAPTCHA_SELECTORS = ("iframe[src*='recaptcha']", ".g-recaptcha", "iframe[src*='hcaptcha']",
-                     ".h-captcha", "iframe[src*='turnstile']", ".cf-turnstile",
-                     "[name='g-recaptcha-response']")
+# A CAPTCHA the person has to interact with. Score-based, invisible checks (invisible
+# reCAPTCHA v2/v3/Enterprise, invisible hCaptcha, Cloudflare Turnstile in managed or
+# non-interactive mode) ask nothing of the person and are not blockers: the page runs them
+# itself, and if the site then wants a challenge solved, detect_challenge sees it after the
+# click and the agent stops and asks the user. Agents never solve or bypass a challenge.
+VISIBLE_WIDGETS = (".g-recaptcha:not([data-size=invisible])",
+                   ".h-captcha:not([data-size=invisible])",
+                   ".cf-turnstile:not([data-appearance=interaction-only]):not([data-execution=execute])")
+CHALLENGE_FRAMES = ("iframe[src*='recaptcha'][src*='/anchor']:not([src*='size=invisible'])",
+                    "iframe[src*='recaptcha'][src*='/bframe']",
+                    "iframe[src*='hcaptcha'][src*='frame=checkbox']",
+                    "iframe[src*='hcaptcha'][src*='frame=challenge']",
+                    "iframe[src*='challenges.cloudflare.com']")
+CAPTCHA_DETAIL = ("The form shows a CAPTCHA. It must be completed by you; agents never solve or "
+                  "bypass CAPTCHAs.")
 LOGIN_HINT = re.compile(r"\b(sign in|log in|login)\b", re.I)
+MIN_WIDGET_PX = 30  # anything smaller is not something a person could click
+
+
+async def _visible(page: Page, selector: str) -> bool:
+    loc = page.locator(selector)
+    for i in range(min(await loc.count(), 5)):
+        try:
+            box = await loc.nth(i).bounding_box()
+        except Exception:  # noqa: BLE001 - detached or cross-origin; treat as not visible
+            box = None
+        if box and box["width"] >= MIN_WIDGET_PX and box["height"] >= MIN_WIDGET_PX \
+                and await loc.nth(i).is_visible():
+            return True
+    return False
+
+
+# The page's visible text, including text inside open shadow roots (web-component sites).
+DEEP_TEXT_JS = r"""() => {
+  const parts = [document.body ? document.body.innerText : ''];
+  const walk = (root) => { for (const el of root.querySelectorAll('*')) {
+    if (el.shadowRoot) { parts.push(el.shadowRoot.textContent || ''); walk(el.shadowRoot); } } };
+  walk(document);
+  return parts.join('\n').replace(/[ \t]+/g, ' ');
+}"""
+
+
+async def page_text(page: Page) -> str:
+    return str(await page.evaluate(DEEP_TEXT_JS))
+
+
+def mock_family_match(url: str, family: str) -> bool:
+    """Development only: the mock ATS serves look-alikes of each family at /<family>-mock/...
+    so adapters can be tested without touching real employers."""
+    parsed = urlparse(url)
+    base = urlparse(get_settings().mock_ats_base_url).hostname
+    hosts = {base, "mock-ats", "mock-ats.test", "localhost", "127.0.0.1"}
+    first = parsed.path.strip("/").split("/", 1)[0]
+    return parsed.hostname in hosts and first == f"{family}-mock"
+
+
+def host_matches(url: str, hosts: tuple[str, ...]) -> bool:
+    host = urlparse(url).hostname or ""
+    return any(host == h or host.endswith("." + h) for h in hosts)
+
+
+OPTION_TEXT_JS = """el => (el.closest('label')?.textContent
+  || (el.id && el.getRootNode().querySelector?.(`label[for="${CSS.escape(el.id)}"]`)?.textContent)
+  || el.value).replace(/\\s+/g, ' ').trim()"""
 
 
 class LabelDrivenAdapter:
     """Shared behaviour; subclasses set selectors and confirmation patterns."""
 
     name: ClassVar[str] = "generic"
+    unattended: ClassVar[bool] = True
     form_selector: ClassVar[str] = "form"
     submit_selector: ClassVar[str] = "button[type=submit], input[type=submit]"
+    # Multi-step forms: the button that moves to the next page, when there is no submit yet.
+    next_selector: ClassVar[str | None] = None
     confirmation_text: ClassVar[re.Pattern[str]] = re.compile(
         r"thank you for (applying|your application)|application (was )?(received|submitted)",
         re.I)
     reference_selector: ClassVar[str | None] = None
+    # The POST that carries the application, when the page sends other POSTs too.
+    submit_request: ClassVar[re.Pattern[str] | None] = None
+    confirmation_wait_ms: ClassVar[int] = 5000  # single-page apps render it after the response
     error_selector: ClassVar[str] = ".error, [role=alert], .field-error"
 
     def matches(self, url: str) -> bool:  # pragma: no cover - overridden
@@ -81,13 +153,24 @@ class LabelDrivenAdapter:
             return f"{got} is not a {self.name} application site"
         return None
 
-    async def detect_blocker(self, page: Page) -> Blocker | None:
-        for sel in CAPTCHA_SELECTORS:
+    async def detect_challenge(self, page: Page) -> Blocker | None:
+        """A CAPTCHA the person must interact with, on screen now."""
+        for sel in VISIBLE_WIDGETS:
             if await page.locator(sel).count():
-                return Blocker(kind="captcha", detail="The form uses a CAPTCHA. It must be "
-                                                      "completed by you; agents never solve or "
-                                                      "bypass CAPTCHAs.")
-        has_form = await page.locator(self.form_selector).count() > 0
+                return Blocker(kind="captcha", detail=CAPTCHA_DETAIL)
+        for sel in CHALLENGE_FRAMES:
+            if await _visible(page, sel):
+                return Blocker(kind="captcha", detail=CAPTCHA_DETAIL)
+        return None
+
+    async def has_form(self, page: Page) -> bool:
+        return await page.locator(self.form_selector).count() > 0
+
+    async def detect_blocker(self, page: Page) -> Blocker | None:
+        challenge = await self.detect_challenge(page)
+        if challenge:
+            return challenge
+        has_form = await self.has_form(page)
         if await page.locator("input[type=password]").count() and (
                 not has_form or LOGIN_HINT.search(await page.title() or "")):
             return Blocker(kind="login", detail="The site requires signing in. Agents never "
@@ -102,44 +185,76 @@ class LabelDrivenAdapter:
 
     async def extract_fields(self, page: Page) -> list[FormField]:
         raw = await page.evaluate(EXTRACT_JS, self.form_selector)
+        known = set(FormField.model_fields["kind"].annotation.__args__)  # type: ignore[union-attr]
+        for r in raw:
+            if r["kind"] not in known:
+                r["kind"] = "text"  # month, week, datetime-local...: typed as text
         return [FormField.model_validate(r) for r in raw]
+
+    def control(self, page: Page, key: str) -> Locator:
+        return page.locator(self.form_selector).first.locator(locator_for(key))
 
     async def fill(self, page: Page, filled: list[FilledField]) -> list[str]:
         """Fill fields; return the labels that could not be filled."""
         problems: list[str] = []
-        form = page.locator(self.form_selector).first
         for f in filled:
-            sel = f'[name="{f.name}"]'
             try:
+                if await self.fill_custom(page, f):
+                    continue
+                ctl = self.control(page, f.name)
                 if f.kind == "file":
-                    await form.locator(sel).set_input_files(f.value)
+                    await ctl.first.set_input_files(f.value)
                 elif f.kind == "select":
-                    await form.locator(sel).select_option(label=f.value)
+                    await ctl.first.select_option(label=f.value)
                 elif f.kind == "radio":
-                    radios = form.locator(sel)
+                    radios = ctl
                     for i in range(await radios.count()):
                         radio = radios.nth(i)
-                        label = (await radio.evaluate(
-                            "el => (el.closest('label')?.textContent || el.value).trim()"))
+                        label = (await radio.evaluate(OPTION_TEXT_JS))
                         if label == f.value or (await radio.get_attribute("value")) == f.value:
-                            await radio.check()
+                            await radio.check(force=True)
                             break
                     else:
                         problems.append(f.label)
                 elif f.kind == "checkbox":
                     if f.value.lower() in ("yes", "true", "1"):
-                        await form.locator(sel).check()
+                        await ctl.first.check(force=True)
                 else:
-                    await form.locator(sel).fill(f.value)
+                    await ctl.first.fill(f.value)
             except Exception:  # noqa: BLE001 - reported to the caller, which escalates
                 problems.append(f.label)
         return problems
+
+    async def fill_custom(self, page: Page, f: FilledField) -> bool:
+        """Hook for site widgets (yes/no buttons, autocompletes). True when handled."""
+        return False
+
+    async def advance(self, page: Page) -> bool:
+        """On a multi-step form, go to the next step. True when a new step is showing."""
+        if not self.next_selector:
+            return False
+        if await _visible(page, self.submit_selector):
+            return False
+        nxt = page.locator(self.next_selector)
+        if not await nxt.count() or not await nxt.first.is_visible():
+            return False
+        await nxt.first.click()
+        await page.wait_for_load_state("domcontentloaded")
+        await page.wait_for_timeout(500)
+        return True
 
     async def submit(self, page: Page) -> None:
         await page.locator(self.form_selector).first.locator(self.submit_selector).first.click()
 
     async def read_confirmation(self, page: Page) -> Confirmation:
-        body = await page.inner_text("body")
+        body = await page_text(page)
+        waited = 0
+        while not self.confirmation_text.search(body) and waited < self.confirmation_wait_ms:
+            if await page.locator(self.error_selector).count():
+                break
+            await page.wait_for_timeout(250)
+            waited += 250
+            body = await page_text(page)
         reference = None
         if self.reference_selector and await page.locator(self.reference_selector).count():
             reference = (await page.locator(self.reference_selector).first.inner_text()).strip()
