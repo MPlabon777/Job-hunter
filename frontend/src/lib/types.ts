@@ -44,7 +44,7 @@ export interface Preferences {
   locations: string[]; work_modes: string[]; employment_types: string[];
   seniority: string | null; min_salary: string | null; salary_currency: string;
   excluded_companies: string[]; excluded_industries: string[]; min_match_score: number;
-  freshness_days: number; automation_mode: AutomationMode; daily_application_limit: number;
+  freshness_days: number; us_jobs_only: boolean; require_posting_date: boolean; excluded_title_words: string[]; automation_mode: AutomationMode; daily_application_limit: number;
   total_application_limit: number | null; automation_paused: boolean;
   score_weights: Record<string, number>; notification_settings: Record<string, unknown>;
 }

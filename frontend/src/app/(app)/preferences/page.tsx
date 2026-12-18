@@ -104,7 +104,8 @@ export default function PreferencesPage() {
     if (!prefs.data) return;
     setP(prefs.data);
     setNote({ ...DEFAULT_NOTE, ...(prefs.data.notification_settings as Partial<NotificationSettings>) });
-    setText(Object.fromEntries(LISTS.map(([k]) => [k, (prefs.data![k] as string[]).join(", ")])));
+    setText({ ...Object.fromEntries(LISTS.map(([k]) => [k, (prefs.data![k] as string[]).join(", ")])),
+      excluded_title_words: (prefs.data.excluded_title_words ?? []).join(", ") });
   }, [prefs.data]);
 
   if (prefs.error) return <ErrorBox error={prefs.error} />;
@@ -121,6 +122,8 @@ export default function PreferencesPage() {
       work_modes: p.work_modes, employment_types: p.employment_types, seniority: p.seniority || null,
       min_salary: p.min_salary ? Number(p.min_salary) : null, salary_currency: p.salary_currency,
       min_match_score: Number(p.min_match_score), freshness_days: Number(p.freshness_days),
+      us_jobs_only: p.us_jobs_only, require_posting_date: p.require_posting_date,
+      excluded_title_words: toList(text.excluded_title_words ?? ""),
       notification_settings: note,
       score_weights: Object.fromEntries(WEIGHTS.map((k) => [k, Math.round((p.score_weights[k] / weightSum) * 1e6) / 1e6])),
     });
@@ -153,6 +156,14 @@ export default function PreferencesPage() {
             </div></label>
             <label>Only jobs posted within (days)<input type="number" min={1} max={60} value={p.freshness_days} onChange={(e) => setP({ ...p, freshness_days: Number(e.target.value) })} /></label>
             <label>Minimum match score to prepare applications<input type="number" min={0} max={100} value={p.min_match_score} onChange={(e) => setP({ ...p, min_match_score: Number(e.target.value) })} /></label>
+          </div>
+        </Card>
+        <Card title="Strict rules for applying on its own">
+          <p className="small muted">These decide which jobs the autopilot may apply to without asking. Matching scores still rank them.</p>
+          <div className="form-grid">
+            <label className="check"><input type="checkbox" checked={p.us_jobs_only} onChange={(e) => setP({ ...p, us_jobs_only: e.target.checked })} /> Only jobs located in the US or US-remote (a plain &quot;Remote&quot; does not count)</label>
+            <label className="check"><input type="checkbox" checked={p.require_posting_date} onChange={(e) => setP({ ...p, require_posting_date: e.target.checked })} /> Only jobs with a real posting date inside the window (skip undated jobs)</label>
+            <label>Skip titles containing<input placeholder="hardware, electrical, manufacturing" value={text.excluded_title_words ?? ""} onChange={(e) => setText({ ...text, excluded_title_words: e.target.value })} /></label>
           </div>
         </Card>
         <Card title="Scoring weights">

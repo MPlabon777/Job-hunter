@@ -119,6 +119,9 @@ class PreferencesOut(BaseModel):
     excluded_industries: list[str]
     min_match_score: int
     freshness_days: int
+    us_jobs_only: bool
+    require_posting_date: bool
+    excluded_title_words: list[str]
     automation_mode: AutomationMode
     daily_application_limit: int
     total_application_limit: int | None
@@ -166,6 +169,9 @@ class PreferencesUpdate(BaseModel):
     excluded_industries: list[str] | None = Field(default=None, max_length=50)
     min_match_score: int | None = Field(default=None, ge=0, le=100)
     freshness_days: int | None = Field(default=None, ge=1, le=60)
+    us_jobs_only: bool | None = None
+    require_posting_date: bool | None = None
+    excluded_title_words: list[str] | None = Field(default=None, max_length=50)
     score_weights: dict[str, float] | None = None
     notification_settings: NotificationSettings | None = None
 

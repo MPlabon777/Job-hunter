@@ -401,6 +401,34 @@ async def test_auto_prepare_only_picks_recent_postings(client: httpx.AsyncClient
     assert first[0] in await _picks(uid)
 
 
+async def test_auto_prepare_strict_rules_us_dated_and_title_words(
+        client: httpx.AsyncClient, owner_conn: Any) -> None:
+    auth = await ready_user(client)
+    h, uid = auth["headers"], auth["user_id"]
+    await _set_automation(client, h, automation_mode="assisted", auto_prepare_applications=True,
+                          max_auto_prepare_per_run=20, daily_application_limit=20)
+    picks = await _picks(uid)
+    assert len(picks) >= 4
+    us, abroad, undated, hardware = picks[:4]
+    owner_conn.execute("UPDATE job_postings SET location = 'Remote (US)' WHERE id = ANY(%s)",
+                       ([us, undated, hardware],))
+    owner_conn.execute("UPDATE job_postings SET location = 'Bangalore, IN' WHERE id = %s",
+                       (abroad,))
+    owner_conn.execute("UPDATE job_postings SET posted_at = NULL WHERE id = %s", (undated,))
+    owner_conn.execute("UPDATE job_postings SET title = 'Hardware Test Engineer' "
+                       "WHERE id = %s", (hardware,))
+    # Off by default: all four are still candidates.
+    assert {us, abroad, undated, hardware} <= set(await _picks(uid))
+    r = await client.put("/api/v1/preferences", headers=h, json={
+        "us_jobs_only": True, "require_posting_date": True,
+        "excluded_title_words": ["hardware", "electrical"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["us_jobs_only"] is True
+    after = await _picks(uid)
+    assert us in after
+    assert abroad not in after and undated not in after and hardware not in after
+
+
 async def test_auto_prepare_never_repeats_a_job_repost_or_same_role(
         client: httpx.AsyncClient, owner_conn: Any) -> None:
     auth = await ready_user(client)

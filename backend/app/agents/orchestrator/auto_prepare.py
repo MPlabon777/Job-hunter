@@ -18,6 +18,8 @@ towards the user's daily application limit, which acts as both the daily target 
   title and location, e.g. a repost under a new id) has an application, or when the user
   already has an application for the same title at the same company. Dismissed and
   excluded jobs are skipped too.
+* Strict rules, when the user turned them on (pick_rules.py): US locations only, a real
+  posting date required (no first-seen fallback), and title words to rule out.
 * Autonomous mode only picks jobs whose application form it can fill and submit without
   the user signing in (not Workday, Taleo or account-only iCIMS sites), whose form has been
   checked on a live site, and whose site this server may submit to (live submission on).
@@ -35,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.agents.application.agent import host_allowed
+from app.agents.orchestrator.pick_rules import in_united_states, title_excluded
 from app.automation.adapters.registry import can_submit_unattended
 from app.db.enums import ApplicationStatus as S
 from app.db.enums import ApprovalStatus, AutomationMode, JobStatus, UserJobStateValue
@@ -105,16 +108,19 @@ async def candidates(session: AsyncSession, user_id: uuid.UUID, *,
         return []
 
     fresh_since = now - timedelta(days=prefs.freshness_days)
+    published = (JobPosting.posted_at if prefs.require_posting_date
+                 else func.coalesce(JobPosting.posted_at, JobPosting.discovered_at))
     other = aliased(JobPosting)
     rows = await session.execute(
-        select(JobPosting.id, JobPosting.company_id, JobPosting.title, JobPosting.apply_url)
+        select(JobPosting.id, JobPosting.company_id, JobPosting.title, JobPosting.apply_url,
+               JobPosting.location)
         .join(JobMatch, JobMatch.job_posting_id == JobPosting.id)
         .where(JobMatch.hard_filter_passed.is_(True),
                JobMatch.score >= prefs.min_match_score,
                JobPosting.status == JobStatus.ACTIVE,
                JobPosting.apply_url.is_not(None),
                JobPosting.duplicate_of_id.is_(None),
-               func.coalesce(JobPosting.posted_at, JobPosting.discovered_at) >= fresh_since,
+               published >= fresh_since,
                ~exists().where(Application.job_posting_id == JobPosting.id),
                # An equivalent posting (repost, or the same job on another source).
                ~exists().where(other.dedup_key == JobPosting.dedup_key,
@@ -131,7 +137,11 @@ async def candidates(session: AsyncSession, user_id: uuid.UUID, *,
     applied = await _applied_titles(session)
     autonomous = prefs.automation_mode == AutomationMode.AUTONOMOUS
     chosen: list[uuid.UUID] = []
-    for job_id, company_id, title, apply_url in rows:
+    for job_id, company_id, title, apply_url, location in rows:
+        if prefs.us_jobs_only and not in_united_states(location):
+            continue
+        if title_excluded(title, prefs.excluded_title_words):
+            continue
         key = (company_id, normalize_title(title)) if company_id is not None else None
         if key is not None and key in applied:
             continue  # same role at the same company, already applied or on its way
