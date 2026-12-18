@@ -9,7 +9,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import ClassVar, Protocol
 
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import BaseModel, Field, HttpUrl, field_validator
 
 
 class CompanyRef(BaseModel):
@@ -47,6 +47,15 @@ class NormalizedJob(BaseModel):
     posted_at: datetime | None = None
     ats_type: str | None = None  # the employer ATS behind apply_url, when known
     complete_feed: bool = False  # True when the source lists every open job of the company
+
+    @field_validator("title", "location")
+    @classmethod
+    def _fit_column(cls, v: str | None) -> str | None:
+        # Both columns hold 300 characters; one posting listing 30 offices in its location
+        # must not fail the whole search.
+        if v is not None and len(v) > 300:
+            return v[:297].rstrip() + "..."
+        return v
 
 
 class SourceResult(BaseModel):

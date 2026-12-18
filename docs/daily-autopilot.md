@@ -19,6 +19,10 @@ default and is switched on per user.
    - in autonomous mode, only jobs whose form it can fill and submit without you signing
      in, whose form has been checked on a live site, and whose site the server may submit to
      (`LIVE_SUBMISSION_ENABLED`); see "Supported application forms" below.
+   - optional **strict rules** (Preferences → "Strict rules for applying on its own"): only
+     jobs located in the US or US-remote (a plain "Remote" does not count), only jobs with a
+     real posting date inside the window (undated jobs are skipped instead of counted from
+     first-seen), and title words to skip (e.g. "hardware, electrical, manufacturing").
 3. **Top up to the daily limit.** The **daily application limit** is the day's target and its
    cap. A run prepares at most "most applications per run", and never more than the limit
    minus what today already used: applications submitted today plus those that reached a

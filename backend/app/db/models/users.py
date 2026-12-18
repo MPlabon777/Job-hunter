@@ -130,6 +130,12 @@ class UserPreferences(TimestampMixin, Base):
         ARRAY(String), default=list, nullable=False
     )
     min_match_score: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
+    # Strict autopilot rules (app/agents/orchestrator/pick_rules.py). Off by default.
+    us_jobs_only: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    require_posting_date: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    excluded_title_words: Mapped[list[str]] = mapped_column(
+        ARRAY(String), default=list, nullable=False
+    )
     freshness_days: Mapped[int] = mapped_column(Integer, default=7, nullable=False)
     automation_mode: Mapped[AutomationMode] = mapped_column(
         str_enum(AutomationMode, "automation_mode"),
