@@ -46,7 +46,8 @@ from app.db.models import (
 from app.services.storage import Storage
 
 log = get_logger(__name__)
-SKIP_COLUMNS = {"password_hash", "token_hash", "embedding", "locked_by", "locked_until"}
+SKIP_COLUMNS = {"password_hash", "token_hash", "embedding", "locked_by", "locked_until",
+                "push_token"}
 EXPORT_TABLES: list[tuple[str, type[Base]]] = [
     ("profile_facts", ProfileFact), ("verified_answers", UserVerifiedAnswer),
     ("resumes", Resume), ("resume_versions", ResumeVersion), ("cover_letters", CoverLetter),

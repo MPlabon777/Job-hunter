@@ -128,6 +128,10 @@ class PreferencesOut(BaseModel):
 
 
 DEFAULT_EMAIL_TYPES = ["approval_needed", "applied", "submission_uncertain", "digest"]
+# Phone alerts: every submission, everything that needs the user, and the daily summary.
+DEFAULT_PUSH_TYPES = ["applied", "application_failed", "approval_needed",
+                      "manual_action_needed", "questions_needed", "submission_uncertain",
+                      "digest"]
 
 
 class NotificationSettings(BaseModel):
@@ -139,6 +143,9 @@ class NotificationSettings(BaseModel):
     email_types: list[str] = Field(default_factory=lambda: list(DEFAULT_EMAIL_TYPES),
                                    max_length=30)
     digest: Literal["off", "daily", "weekly"] = "daily"
+    # Push goes out only while a topic URL is saved (PUT /notifications/push).
+    push_types: list[str] = Field(default_factory=lambda: list(DEFAULT_PUSH_TYPES),
+                                  max_length=30)
 
 
 class PreferencesUpdate(BaseModel):

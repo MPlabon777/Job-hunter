@@ -57,7 +57,9 @@ export interface AutomationState {
 }
 export interface NotificationSettings {
   email_enabled: boolean; email_types: string[]; digest: "off" | "daily" | "weekly";
+  push_types: string[];
 }
+export interface PushSettings { configured: boolean; host: string | null; protected: boolean }
 export interface AgentHealth {
   agent: string; state: "ok" | "degraded" | "failing"; last_success_at: string | null;
   last_failure_at: string | null; failures_24h: number; successes_24h: number; running: number;

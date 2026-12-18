@@ -1,21 +1,26 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, update
 
 from app.api.deps import CurrentUser, SessionDep
-from app.core.errors import NotFoundError
+from app.core.config import get_settings
+from app.core.errors import NotFoundError, ValidationFailed
 from app.db.models import (
     AgentRun,
     Application,
     JobMatch,
     Notification,
     UserJobState,
+    UserPreferences,
 )
 from app.services import applications as apps
+from app.services import audit
+from app.services.push import PushMessage, PushUrlError, get_push_sender, validate_push_url
 
 router = APIRouter(tags=["notifications and reports"])
 
@@ -61,6 +66,80 @@ async def mark_all_read(user: CurrentUser, session: SessionDep) -> dict[str, int
     count = len(result.all())
     await session.commit()
     return {"marked": count}
+
+
+# --- phone push (ntfy) ----------------------------------------------------------------------
+
+class PushIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=10, max_length=1000)
+    token: str | None = Field(default=None, max_length=500)
+
+
+class PushOut(BaseModel):
+    configured: bool
+    host: str | None = None  # the topic URL itself is a secret and is never sent back
+    protected: bool = False
+
+
+def _push_out(prefs: UserPreferences) -> PushOut:
+    if not prefs.push_url:
+        return PushOut(configured=False)
+    return PushOut(configured=True, host=urlsplit(prefs.push_url).hostname,
+                   protected=bool(prefs.push_token))
+
+
+async def _user_prefs(session: SessionDep, user_id: uuid.UUID) -> UserPreferences:
+    prefs = await session.get(UserPreferences, user_id)
+    if prefs is None:
+        raise NotFoundError("Preferences not found")
+    return prefs
+
+
+@router.get("/notifications/push", response_model=PushOut)
+async def get_push(user: CurrentUser, session: SessionDep) -> PushOut:
+    return _push_out(await _user_prefs(session, user.id))
+
+
+@router.put("/notifications/push", response_model=PushOut)
+async def set_push(body: PushIn, user: CurrentUser, session: SessionDep) -> PushOut:
+    try:
+        url = validate_push_url(body.url)
+    except PushUrlError as exc:
+        raise ValidationFailed(str(exc)) from exc
+    prefs = await _user_prefs(session, user.id)
+    prefs.push_url, prefs.push_token = url, (body.token or "").strip() or None
+    await audit.record(session, action="notifications.push_set", user_id=user.id,
+                       details={"host": urlsplit(url).hostname})
+    await session.commit()
+    return _push_out(prefs)
+
+
+@router.delete("/notifications/push", response_model=PushOut)
+async def clear_push(user: CurrentUser, session: SessionDep) -> PushOut:
+    prefs = await _user_prefs(session, user.id)
+    prefs.push_url = prefs.push_token = None
+    await audit.record(session, action="notifications.push_cleared", user_id=user.id)
+    await session.commit()
+    return _push_out(prefs)
+
+
+@router.post("/notifications/push/test", response_model=dict[str, bool])
+async def test_push(user: CurrentUser, session: SessionDep) -> dict[str, bool]:
+    """Send one test alert now, so the user can check it reaches the phone."""
+    prefs = await _user_prefs(session, user.id)
+    if not prefs.push_url:
+        raise ValidationFailed("Save an ntfy topic URL first")
+    message = PushMessage(title="Job-Hunter test alert",
+                          text="Phone alerts work. You'll hear about every application here.",
+                          click_url=get_settings().app_base_url.rstrip("/") + "/applications",
+                          tag="bell")
+    try:
+        await get_push_sender().send(prefs.push_url, prefs.push_token, message)
+    except Exception as exc:
+        raise ValidationFailed(f"The alert did not go through ({exc})",
+                               code="push_failed") from exc
+    return {"sent": True}
 
 
 @router.get("/reports/summary", response_model=dict[str, Any])

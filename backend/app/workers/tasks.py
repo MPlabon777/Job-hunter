@@ -134,21 +134,22 @@ def schedule_recovery() -> int:
 
 async def _deliver(user_id: str) -> int:
     from app.services.email import get_email_sender
-    from app.services.notifications import deliver_email
+    from app.services.notifications import deliver_email, deliver_push
+    from app.services.push import get_push_sender
 
+    sent = 0
     sender = get_email_sender()
-    if not sender.enabled:
-        return 0
+    if sender.enabled:
+        async with worker_session() as session:
+            sent += await deliver_email(session, uuid.UUID(user_id), sender)
     async with worker_session() as session:
-        return await deliver_email(session, uuid.UUID(user_id), sender)
+        sent += await deliver_push(session, uuid.UUID(user_id), get_push_sender())
+    return sent
 
 
 @celery_app.task(name="app.workers.tasks.deliver_notifications")
 def deliver_notifications() -> int:
-    from app.services.email import get_email_sender
-
-    if not get_email_sender().enabled:
-        return 0
+    """Email (when SMTP is set) and phone push (for users with an ntfy topic)."""
     return sum(asyncio.run(_deliver(u)) for u in asyncio.run(_active_user_ids()))
 
 

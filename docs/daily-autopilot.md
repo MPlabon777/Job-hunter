@@ -66,6 +66,34 @@ Dashboard:
 
 **Pause all automation** on the Automation page stops everything at the next step.
 
+## Keep me in the loop: phone alerts
+
+Every step already shows on the dashboard (Applications, Agent activity, Notifications). To
+hear about it on your phone without opening the app:
+
+1. Install the free **ntfy** app (iPhone or Android).
+2. In Job-Hunter, open **Preferences**, find **Phone alerts**, press **Make one** and then
+   **Save topic**. Keep the long random name: anyone who knows a topic name on ntfy.sh can
+   read it.
+3. In the ntfy app, tap **+** and subscribe to the same topic name (the part after
+   `ntfy.sh/`).
+4. Press **Send test alert**. It should arrive within seconds.
+
+From then on the worker pushes, within a minute of it happening:
+
+- **Applied: <title> at <company>** for every submission, with its confirmation number;
+- a loud alert when an application **needs you**: a CAPTCHA or sign-in, a question with no
+  verified answer, an approval, a submission to confirm, or a form the site rejected;
+- the **daily summary** (08:00 UTC), which names the jobs applied to and the ones waiting
+  on you.
+
+Choose which of these reach the phone under **Notifications → Phone alerts for**. Alerts carry
+job titles, companies and a link into the app, never resume content, answers or contact
+details. The topic URL and token are stored encrypted. A self-hosted or protected ntfy topic
+works too: paste its https URL and access token. Tapping an alert opens the app at
+`APP_BASE_URL`, so set that to an address your phone can reach if you want the links to open
+from it.
+
 ## Supported application forms
 
 | System | Found by the search | Submits on its own | Checked against |

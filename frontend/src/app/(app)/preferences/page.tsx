@@ -5,7 +5,7 @@ import { Badge, Card, Empty, ErrorBox, Loading, Notice, PageHead } from "@/compo
 import { useAction, useApi } from "@/components/useApi";
 import { api } from "@/lib/api";
 import { humanize, toList } from "@/lib/format";
-import type { NotificationSettings, Preferences, WatchCompany } from "@/lib/types";
+import type { NotificationSettings, Preferences, PushSettings, WatchCompany } from "@/lib/types";
 
 const LISTS: [keyof Preferences, string, string][] = [
   ["target_titles", "Target job titles", "SDET, QA Automation Engineer"],
@@ -22,11 +22,75 @@ const EMAIL_TYPES: [string, string][] = [
   ["submission_uncertain", "Submissions to confirm"], ["new_matches", "New matching jobs"],
   ["digest", "Digests"], ["follow_up", "Follow-up reminders"],
 ];
+const PUSH_TYPES: [string, string][] = [
+  ["applied", "Every application submitted"], ["application_failed", "Submissions a site rejected"],
+  ["manual_action_needed", "A CAPTCHA or sign-in needs you"], ["questions_needed", "Questions only you can answer"],
+  ["approval_needed", "Approvals needed"], ["submission_uncertain", "Submissions to confirm"],
+  ["digest", "Daily summary"], ["new_matches", "New matching jobs"],
+];
 const DEFAULT_NOTE: NotificationSettings = {
   email_enabled: false, email_types: ["approval_needed", "applied", "submission_uncertain", "digest"], digest: "daily",
+  push_types: ["applied", "application_failed", "approval_needed", "manual_action_needed", "questions_needed", "submission_uncertain", "digest"],
 };
 
 const WEIGHTS = ["skills", "experience", "responsibilities", "education", "location", "industry"];
+
+function randomTopic(): string {
+  const bytes = new Uint8Array(9);
+  crypto.getRandomValues(bytes);
+  return "https://ntfy.sh/jobhunter-" + Array.from(bytes, (b) => b.toString(36).padStart(2, "0")).join("");
+}
+
+/** Phone alerts through the free ntfy app: every submission, anything that needs you, the daily summary. */
+function PhoneAlerts() {
+  const state = useApi<PushSettings>("/notifications/push");
+  const action = useAction();
+  const [url, setUrl] = useState("");
+  const [token, setToken] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+  if (state.error) return <ErrorBox error={state.error} />;
+  if (!state.data) return <Loading />;
+  const s = state.data;
+  const save = async () => {
+    setMsg(null);
+    const r = await action.run(() => api<PushSettings>("/notifications/push", { method: "PUT", body: { url, token: token || null } }));
+    if (r) { state.setData(r); setUrl(""); setToken(""); setMsg("Saved. Send a test alert to check your phone."); }
+  };
+  const test = async () => {
+    setMsg(null);
+    const r = await action.run(() => api<{ sent: boolean }>("/notifications/push/test", { method: "POST" }));
+    if (r) setMsg("Test alert sent. It should be on your phone now.");
+  };
+  const clear = async () => {
+    const r = await action.run(() => api<PushSettings>("/notifications/push", { method: "DELETE" }));
+    if (r) { state.setData(r); setMsg("Phone alerts are off."); }
+  };
+  return (
+    <Card title="Phone alerts" actions={s.configured ? <Badge tone="good">On</Badge> : <Badge>Off</Badge>}>
+      <p className="small muted">
+        Get a push on your phone each time an application goes out, whenever one needs you (a CAPTCHA, a
+        question, an approval), and the daily summary. Install the free <a href="https://ntfy.sh" target="_blank" rel="noreferrer">ntfy</a> app,
+        subscribe to the topic below, then save it here. Anyone who knows a topic name on ntfy.sh can read it,
+        so keep the long random name. Alerts carry job titles and companies only.
+      </p>
+      {s.configured && <Notice>Sending to a topic on <strong>{s.host}</strong>{s.protected ? " with an access token" : ""}.</Notice>}
+      <div className="form-grid">
+        <label>ntfy topic URL<div className="row gap-s">
+          <input value={url} placeholder="https://ntfy.sh/your-topic" onChange={(e) => setUrl(e.target.value)} />
+          <button type="button" className="btn" onClick={() => setUrl(randomTopic())}>Make one</button>
+        </div></label>
+        <label>Access token (only for a protected topic)<input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} /></label>
+      </div>
+      <ErrorBox error={action.error} />
+      <div className="row gap-s">
+        <button type="button" className="btn btn-primary" disabled={action.busy || !url} onClick={save}>{s.configured ? "Replace topic" : "Save topic"}</button>
+        <button type="button" className="btn" disabled={action.busy || !s.configured} onClick={test}>Send test alert</button>
+        {s.configured && <button type="button" className="btn" disabled={action.busy} onClick={clear}>Turn off</button>}
+        {msg && <span className="muted small">{msg}</span>}
+      </div>
+    </Card>
+  );
+}
 
 export default function PreferencesPage() {
   const prefs = useApi<Preferences>("/preferences");
@@ -117,12 +181,19 @@ export default function PreferencesPage() {
                   onChange={() => setNote({ ...note, email_types: note.email_types.includes(k) ? note.email_types.filter((x) => x !== k) : [...note.email_types, k] })} /> {label}</label>
               ))}
             </fieldset>
+            <fieldset><legend>Phone alerts for</legend>
+              {PUSH_TYPES.map(([k, label]) => (
+                <label key={k} className="check"><input type="checkbox" checked={note.push_types.includes(k)}
+                  onChange={() => setNote({ ...note, push_types: note.push_types.includes(k) ? note.push_types.filter((x) => x !== k) : [...note.push_types, k] })} /> {label}</label>
+              ))}
+            </fieldset>
           </div>
         </Card>
         <ErrorBox error={action.error} />
         <div className="row gap-s"><button className="btn btn-primary" disabled={action.busy || weightSum === 0}>Save preferences</button>
           {saved && <span className="muted small">Saved. New searches use these settings.</span>}</div>
       </form>
+      <PhoneAlerts />
       <Watchlist />
     </>
   );
