@@ -86,7 +86,8 @@ class Notification(IdMixin, Base):
     link: Mapped[str | None] = mapped_column(String(500))
     channel: Mapped[str] = mapped_column(String(20), default="in_app", nullable=False)
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # emailed
+    pushed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()"), nullable=False
     )

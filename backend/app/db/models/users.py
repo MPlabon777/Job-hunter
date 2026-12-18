@@ -152,6 +152,9 @@ class UserPreferences(TimestampMixin, Base):
     notification_settings: Mapped[dict[str, Any]] = mapped_column(
         JSONB, default=dict, nullable=False
     )
+    # Phone push alerts (ntfy): topic URL and optional access token, stored encrypted.
+    push_url: Mapped[str | None] = mapped_column(EncryptedString(2048))
+    push_token: Mapped[str | None] = mapped_column(EncryptedString(1024))
 
 
 class UserVerifiedAnswer(IdMixin, TimestampMixin, Base):

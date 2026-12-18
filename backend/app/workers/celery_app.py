@@ -26,9 +26,9 @@ celery_app.conf.update(
             "task": "app.workers.tasks.schedule_recovery",
             "schedule": settings.recovery_interval_minutes * 60.0,
         },
-        "deliver-email-notifications": {
+        "deliver-notifications": {  # email and phone push
             "task": "app.workers.tasks.deliver_notifications",
-            "schedule": 120.0,
+            "schedule": 60.0,
         },
         "daily-digest": {
             "task": "app.workers.tasks.send_digests",
