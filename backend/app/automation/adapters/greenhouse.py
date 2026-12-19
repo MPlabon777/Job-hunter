@@ -21,6 +21,10 @@ class GreenhouseAdapter(LabelDrivenAdapter):
     submit_selector: ClassVar[str] = "#submit_app, button[type=submit]"
     confirmation_text: ClassVar[re.Pattern[str]] = re.compile(
         r"thank you for applying|application (has been )?(received|submitted)", re.I)
+    # Live Greenhouse boards can take well over 5 seconds to show the thank-you page; on
+    # Dec 18-19 two real submits timed out before it appeared. The wait ends as soon as it
+    # shows, so the long limit only costs time when no confirmation comes.
+    confirmation_wait_ms: ClassVar[int] = 90_000
 
     def matches(self, url: str) -> bool:
         host = urlparse(url).hostname or ""

@@ -68,7 +68,7 @@ class Settings(BaseSettings):
     browser_headless: bool = True
     browser_slow_mo_ms: int = Field(default=0, ge=0, le=5000)  # pause between actions (demos)
     browser_timeout_seconds: float = 20.0
-    submit_timeout_seconds: float = 30.0
+    submit_timeout_seconds: float = 120.0  # covers slow confirmation pages
 
     # Email notifications (optional). Without SMTP_HOST, notifications stay in the app.
     smtp_host: str | None = None
