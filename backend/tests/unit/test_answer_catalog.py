@@ -115,6 +115,11 @@ REAL_LABELS: list[tuple[str, str | None]] = [
     ("Will you need relocation assistance to work at this role's specified location?",
      "relocation_assistance"),
     ("Are you willing to relocate?", "relocation"),
+    ("When can you start?", "start_date"),
+    # Dates of a job in the employment-history section, not "when can you start".
+    ("Start date month", None),
+    ("Start date year", None),
+    ("End date year", None),
     # Skills and job-specific questions are not in the profile: answered once, then learned.
     ("Have you worked in a fast-paced startup or high-growth environment?", None),
     ("Have you tested or built against REST APIs?", None),
