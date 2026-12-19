@@ -6,6 +6,7 @@ from sqlalchemy import text
 
 from app.api.v1 import (
     account,
+    answers,
     applications,
     auth,
     documents,
@@ -42,7 +43,7 @@ def create_app() -> FastAPI:
     install_error_handlers(app)
 
     v1 = APIRouter(prefix="/api/v1")
-    for module in (auth, profile, preferences, resumes, jobs, documents, applications,
+    for module in (auth, profile, answers, preferences, resumes, jobs, documents, applications,
                    notifications, system, account, extension):
         v1.include_router(module.router)
     app.include_router(v1)

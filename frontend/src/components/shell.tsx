@@ -17,6 +17,7 @@ const NAV = [
   { href: "/notifications", label: "Notifications" },
   { href: "/reports", label: "Reports" },
   { href: "/profile", label: "Profile & resume" },
+  { href: "/answers", label: "Application answers" },
   { href: "/preferences", label: "Job preferences" },
   { href: "/automation", label: "Automation" },
 ];
@@ -30,14 +31,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [toggling, setToggling] = useState(false);
   const [toggleError, setToggleError] = useState<string | null>(null);
   const unread = useApi<{ id: string }[]>(user ? "/notifications?unread_only=true" : null);
+  const questions = useApi<{ id: string }[]>(user ? "/profile/questions" : null);
 
   useEffect(() => { if (ready && !user) router.replace("/login"); }, [ready, user, router]);
   useEffect(() => { setOpen(false); }, [path]);
   useEffect(() => {
-    const h = () => { void automation.reload(); void unread.reload(); };
+    const h = () => { void automation.reload(); void unread.reload(); void questions.reload(); };
     window.addEventListener("automation-changed", h);
     return () => window.removeEventListener("automation-changed", h);
-  }, [automation, unread]);
+  }, [automation, unread, questions]);
 
   if (!ready || !user) return <div className="center muted">Loading…</div>;
 
@@ -70,6 +72,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {n.label}
               {n.href === "/notifications" && unread.data && unread.data.length > 0 && (
                 <span className="count">{unread.data.length}</span>
+              )}
+              {n.href === "/answers" && questions.data && questions.data.length > 0 && (
+                <span className="count">{questions.data.length}</span>
               )}
             </Link>
           ))}

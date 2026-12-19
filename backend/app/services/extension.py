@@ -20,8 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.common.profile import load_profile
 from app.agents.cover_letter import agent as cover_letter_agent
 from app.agents.resume import agent as resume_agent
+from app.answers.context import mapping_context
 from app.automation.fields import FormField
-from app.automation.mapping import MappingContext, MappingResult, SavedAnswer, map_fields
+from app.automation.mapping import MappingResult, map_fields
 from app.core.errors import ConflictError, NotFoundError, ValidationFailed
 from app.core.ids import uuid7
 from app.db.enums import ApplicationStatus, DocumentStatus, UserJobStateValue
@@ -35,7 +36,6 @@ from app.db.models import (
     UserJobState,
     UserPreferences,
     UserProfile,
-    UserVerifiedAnswer,
 )
 from app.llm.provider import LLMProvider
 from app.schemas.extension import (
@@ -372,30 +372,20 @@ async def _pick_letter(session: AsyncSession, user_id: uuid.UUID, job_id: uuid.U
 async def fill_plan(session: AsyncSession, user_id: uuid.UUID, body: FillPlanIn) -> FillPlanOut:
     if body.job_id is not None:
         await get_job(session, body.job_id)
-    profile = await session.get(UserProfile, user_id)
-    answers = (await session.scalars(select(UserVerifiedAnswer).where(
-        UserVerifiedAnswer.user_id == user_id))).all()
     resume = await _pick_resume(session, user_id, body.job_id, body.resume_version_id,
                                 body.allow_drafts)
     letter = await _pick_letter(session, user_id, body.job_id, body.cover_letter_id,
                                 body.allow_drafts)
     resume_doc = await resume_ref(session, resume, True) if resume else None
     letter_doc = await letter_ref(session, letter, True) if letter else None
-    ctx = MappingContext(
-        first_name=profile.first_name if profile else None,
-        last_name=profile.last_name if profile else None,
-        email=profile.contact_email if profile else None,
-        phone=profile.phone if profile else None,
-        location=profile.location if profile else None,
-        linkedin=profile.linkedin_url if profile else None,
-        portfolio=profile.portfolio_url if profile else None,
+    job_row = await session.get(JobPosting, body.job_id) if body.job_id else None
+    company_row = await session.get(Company, job_row.company_id) \
+        if job_row and job_row.company_id else None
+    ctx = await mapping_context(
+        session, user_id, company=company_row.name if company_row else None,
         resume_path=f"resume:{resume.id}" if resume else None,
         cover_letter_path=f"cover_letter:{letter.id}" if letter else None,
-        cover_letter_text=letter.content if letter else None,
-        answers=[SavedAnswer(key=a.question_key, question=a.question_text, answer=a.answer,
-                             sensitive=a.sensitive, reuse_allowed=a.reuse_allowed)
-                 for a in answers],
-    )
+        cover_letter_text=letter.content if letter else None)
     fields = [FormField(**f.model_dump(exclude={"max_length"})) for f in body.fields]
     mapping = map_fields(fields, ctx)
     general = await _general_answers(session, user_id, body, fields, mapping) \
