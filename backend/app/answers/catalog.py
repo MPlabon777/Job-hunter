@@ -174,7 +174,9 @@ CATALOG: tuple[QuestionSpec, ...] = (
         "start_date", "compensation", "When can you start?", "text",
         _p(r"start date|when can you start|available to start|earliest (start|availab)|"
            r"notice period|availability to start"),
-        suggested="Two weeks after an offer"),
+        suggested="Two weeks after an offer",
+        # "Start date month/year" belongs to a job in the employment-history section.
+        exclude=_p(r"\b(month|year)\b")),
     QuestionSpec(
         "currently_employed", "compensation", "Are you currently employed?", "yes_no",
         _p(r"currently employed|are you (currently )?working|employment status"),
