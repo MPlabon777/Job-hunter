@@ -174,3 +174,18 @@ export interface ApplicationAnswer {
   id: string; field_label: string; field_type: string; answer: string | null;
   source: string; source_ref: string | null; sensitive: boolean;
 }
+
+export interface ProfileQuestion {
+  key: string; group: string; group_label: string; prompt: string;
+  input: "yes_no" | "choice" | "text" | "number"; choices: string[]; sensitive: boolean;
+  help: string | null; answer: string | null; suggestion: string | null;
+}
+export interface AnswerProfile {
+  questions: ProfileQuestion[]; answered: number; total: number;
+  custom: { key: string; question: string; answer: string; sensitive: boolean; confirmed_at: string }[];
+}
+export interface InboxQuestion {
+  id: string; question: string; kind: string; options: string[]; key: string | null;
+  prompt: string | null; sensitive: boolean; always_ask: boolean; reason: string;
+  applications: { id: string; job_title: string; company: string | null }[];
+}

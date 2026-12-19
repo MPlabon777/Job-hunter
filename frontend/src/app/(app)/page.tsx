@@ -5,7 +5,7 @@ import { Card, Empty, ErrorBox, Loading, PageHead, ScoreBadge, Stat, StatusBadge
 import { useAction, useApi } from "@/components/useApi";
 import { api } from "@/lib/api";
 import { FRESHNESS, humanize, timeAgo } from "@/lib/format";
-import type { AgentRun, Application, Fact, Job, Summary } from "@/lib/types";
+import type { AgentRun, AnswerProfile, Application, Fact, InboxQuestion, Job, Summary } from "@/lib/types";
 
 export default function Overview() {
   const summary = useApi<Summary>("/reports/summary?days=7");
@@ -13,6 +13,8 @@ export default function Overview() {
   const pending = useApi<Application[]>("/applications?needs_you=true");
   const runs = useApi<AgentRun[]>("/agent-runs?limit=8");
   const facts = useApi<Fact[]>("/profile/facts");
+  const answers = useApi<AnswerProfile>("/profile/answer-profile");
+  const questions = useApi<InboxQuestion[]>("/profile/questions");
   const search = useAction();
 
   const runSearch = async () => {
@@ -34,6 +36,17 @@ export default function Overview() {
           {facts.data.length === 0 ? "Upload your resume to get started. " :
             `${unreviewed} resume facts are waiting for review. `}
           Agents only use facts you have verified. <Link href="/profile">Go to profile</Link>
+        </div>
+      )}
+      {questions.data && questions.data.length > 0 && (
+        <div className="alert alert-warn">
+          {questions.data.length} new application question{questions.data.length === 1 ? " is" : "s are"} waiting for your answer.
+          Answer once and every application that asks it continues. <Link href="/answers">Answer now</Link>
+        </div>
+      )}
+      {answers.data && answers.data.answered < 10 && (
+        <div className="alert alert-info">
+          Fill in your answer profile ({answers.data.answered} of {answers.data.total} saved) so applications don&apos;t stop to ask about work authorization, relocation, consents and the like. <Link href="/answers">Fill it in</Link>
         </div>
       )}
       <div className="stats">

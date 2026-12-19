@@ -146,7 +146,7 @@ def run(shots: Path | None) -> None:
 
         # Left for the user: the sponsorship question (no saved answer) and the EEO questions.
         expect(panel.get_by_text("Needs you (1)")).to_be_visible()
-        expect(panel.get_by_text("No confirmed answer for this question")).to_be_visible()
+        expect(panel.get_by_text("Not in your answer profile yet")).to_be_visible()
         expect(page.locator("input[name=q_sponsorship]:checked")).to_have_count(0)
         # Self-identification comes from the answers the user saved in the popup.
         expect(page.locator("#eeo_gender")).to_have_value("Male")

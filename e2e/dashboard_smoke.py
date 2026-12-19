@@ -9,6 +9,7 @@ Uses CHROME_PATH (or Playwright's bundled Chromium when unset).
 
 import argparse
 import os
+import re
 import sys
 import tempfile
 import time
@@ -110,16 +111,17 @@ def run(shots: Path | None) -> None:
         page.get_by_text("Assisted application").click()
         page.get_by_role("button", name="Save").click()
         expect(page.get_by_text("Assisted · running")).to_be_visible()
-        page.get_by_role("link", name="Profile & resume").click()
-        for key, question, answer in (
-            ("work_authorization", "Are you legally authorized to work in the US?", "Yes"),
-            ("requires_sponsorship", "Will you require visa sponsorship?", "No"),
-        ):
-            page.get_by_label("Key").fill(key)
-            page.get_by_label("Question").fill(question)
-            page.get_by_label("Answer", exact=True).fill(answer)
-            page.get_by_role("button", name="Save answer").click()
-            expect(page.get_by_role("cell", name=question)).to_be_visible()
+        # The answer profile: suggestions are pre-filled, two answers set, one save.
+        page.get_by_role("link", name="Application answers").click()
+        expect(page.get_by_role("heading", name="Application answers")).to_be_visible()
+        expect(page.get_by_text("No application is waiting on a question")).to_be_visible()
+        page.get_by_label("Are you legally authorized to work in the US?").select_option("Yes")
+        page.get_by_label("Will you now or in the future need visa sponsorship").select_option(
+            "No")
+        page.get_by_role("button", name=re.compile(r"^Save \d+ answers?$")).click()
+        expect(page.get_by_text("Saved.", exact=True)).to_be_visible()
+        expect(page.get_by_role("button", name="All saved")).to_be_visible()
+        shot(page, shots, "application-answers")
         page.get_by_role("link", name="Jobs", exact=True).click()
         page.get_by_role("link", name="Senior SDET").click()
         page.get_by_role("button", name="Regenerate materials").click()

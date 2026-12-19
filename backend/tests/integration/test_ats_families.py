@@ -96,8 +96,10 @@ async def test_autonomous_submission_on_each_ats_family(client: httpx.AsyncClien
     for key, value in EXPECTED[family].items():
         assert sent["fields"].get(key) == value, (key, sent["fields"])
     assert sent["files"], "the approved resume was attached"
-    # Never anything the user did not confirm: salary and other unanswered optional fields.
-    assert not sent["fields"].get("CA_2") and not sent["fields"].get("org")
+    # Nothing the user did not confirm: an optional "current company" stays empty. Salary gets
+    # the general answer the user asked for, never a number.
+    assert not sent["fields"].get("org")
+    assert sent["fields"].get("CA_2") in (None, "", "Open to discussion")
 
 
 async def test_multi_step_form_is_filled_step_by_step(client: httpx.AsyncClient,

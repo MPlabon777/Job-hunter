@@ -1,12 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/components/auth";
 import { Badge, Card, Empty, ErrorBox, Loading, Notice, PageHead } from "@/components/ui";
 import { useAction, useApi } from "@/components/useApi";
 import { api, download } from "@/lib/api";
 import { dateTime, factText, humanize, toList } from "@/lib/format";
-import type { Fact, ParseSummary, Profile, Resume, VerifiedAnswer } from "@/lib/types";
+import type { Fact, ParseSummary, Profile, Resume } from "@/lib/types";
 
 const KIND_LABELS: Record<string, string> = {
   job: "Jobs", bullet: "Experience bullets", skill: "Skills", project: "Projects", education: "Education",
@@ -225,40 +226,10 @@ function ProfileSection() {
 }
 
 function AnswersSection() {
-  const answers = useApi<VerifiedAnswer[]>("/profile/answers");
-  const action = useAction();
-  const blank = { question_key: "", question_text: "", answer: "", sensitive: false, reuse_allowed: true };
-  const [form, setForm] = useState(blank);
-
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const r = await action.run(() => api("/profile/answers", { method: "PUT", body: form }));
-    if (r) { setForm(blank); await answers.reload(); }
-  };
   return (
-    <Card title="Answers to common application questions">
-      <p className="small muted">Application agents use only these confirmed answers and never guess. Sensitive questions (for example demographics or disability) are always sent to you unless you allow reuse.</p>
-      <ErrorBox error={action.error ?? answers.error} />
-      {answers.data?.length ? (
-        <table className="table"><tbody>
-          {answers.data.map((a) => (
-            <tr key={a.id}>
-              <td><strong>{a.question_text}</strong><div className="muted small">{a.question_key}</div></td>
-              <td>{a.sensitive ? "••••" : a.answer}</td>
-              <td>{a.sensitive && <Badge tone="ok">sensitive</Badge>} {a.reuse_allowed ? <Badge tone="good">reusable</Badge> : <Badge>ask each time</Badge>}</td>
-              <td><button className="btn btn-s btn-ghost" onClick={() => void action.run(async () => { await api(`/profile/answers/${a.question_key}`, { method: "DELETE" }); await answers.reload(); })}>Delete</button></td>
-            </tr>
-          ))}
-        </tbody></table>
-      ) : <Empty title="No saved answers" />}
-      <form onSubmit={save} className="form-grid">
-        <label>Key<input required pattern="[a-z0-9_]{2,100}" placeholder="work_authorization" value={form.question_key} onChange={(e) => setForm({ ...form, question_key: e.target.value })} /></label>
-        <label>Question<input required value={form.question_text} placeholder="Are you authorized to work in the US?" onChange={(e) => setForm({ ...form, question_text: e.target.value })} /></label>
-        <label className="span-2">Answer<input required value={form.answer} onChange={(e) => setForm({ ...form, answer: e.target.value })} /></label>
-        <label className="check"><input type="checkbox" checked={form.sensitive} onChange={(e) => setForm({ ...form, sensitive: e.target.checked })} /> Sensitive</label>
-        <label className="check"><input type="checkbox" checked={form.reuse_allowed} onChange={(e) => setForm({ ...form, reuse_allowed: e.target.checked })} /> Agents may reuse this answer</label>
-        <div><button className="btn" disabled={action.busy}>Save answer</button></div>
-      </form>
+    <Card title="Answers to application questions">
+      <p className="small muted">Work authorization, sponsorship, relocation, consents, self-identification and the other questions forms ask are answered once on the <Link href="/answers">Application answers</Link> page and reused on every application.</p>
+      <Link className="btn btn-s" href="/answers">Open Application answers</Link>
     </Card>
   );
 }

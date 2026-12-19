@@ -91,6 +91,40 @@ def prepare_application(self, user_id: str, job_id: str, use_llm: bool = True,  
         raise self.retry(exc=exc) from exc
 
 
+async def _resume_submission(user_id: str, application_id: str) -> dict[str, object]:
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from app.agents.orchestrator import graph as orchestrator
+    from app.agents.orchestrator.checkpoint import checkpointer
+    from app.core.config import get_settings
+    from app.services.storage import get_storage
+
+    engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
+    try:
+        deps = orchestrator.PipelineDeps(
+            sessionmaker=async_sessionmaker(engine, expire_on_commit=False),
+            llm=get_llm(), storage=get_storage())
+        async with checkpointer() as saver:
+            result = await orchestrator.start_submission(deps, saver, uuid.UUID(user_id),
+                                                         uuid.UUID(application_id))
+        return {"application_id": result["application_id"], "status": result["status"]}
+    finally:
+        await engine.dispose()
+
+
+@celery_app.task(name="app.workers.tasks.resume_submission", bind=True, max_retries=1,
+                 default_retry_delay=60)
+def resume_submission(self, user_id: str, application_id: str) -> dict[str, object]:  # type: ignore[no-untyped-def]
+    """Fill the form again for an application whose questions the user has now answered:
+    assisted mode then asks for approval, autonomous mode submits within the limits."""
+    try:
+        return asyncio.run(_resume_submission(user_id, application_id))
+    except Exception as exc:
+        log.warning("task.resume_failed", user_id=user_id, error=type(exc).__name__)
+        raise self.retry(exc=exc) from exc
+
+
 # --- recovery, notifications, health --------------------------------------------------------
 
 async def _sweep(user_id: str) -> dict[str, object]:

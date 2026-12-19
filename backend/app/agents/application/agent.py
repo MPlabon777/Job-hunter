@@ -32,14 +32,17 @@ from sqlalchemy import and_, delete, exists, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agents.base import agent_run
+from app.agents.common.profile import CandidateProfile, load_profile
+from app.answers.context import mapping_context
 from app.automation.adapters.base import ATSAdapter, StatusCheck
 from app.automation.adapters.registry import adapter_for
 from app.automation.browser import BrowserFactory, chromium_page
+from app.automation.fields import FormField
 from app.automation.mapping import (
     Escalation,
+    FilledField,
     MappingContext,
     MappingResult,
-    SavedAnswer,
     map_fields,
 )
 from app.core.config import get_settings
@@ -58,10 +61,10 @@ from app.db.models import (
     ResumeVersion,
     UserPreferences,
     UserProfile,
-    UserVerifiedAnswer,
 )
 from app.db.session import set_session_user
 from app.services import applications as apps
+from app.services import general_answers
 from app.services.notifications import notify
 from app.services.storage import Storage
 
@@ -101,6 +104,7 @@ class ApplyDeps:
 class _Loaded(BaseModel):
     model_config = {"arbitrary_types_allowed": True}
     apply_url: str
+    job_id: uuid.UUID
     job_title: str
     company: str | None
     status: S
@@ -114,6 +118,9 @@ class _Loaded(BaseModel):
     daily_limit: int
     total_limit: int | None
     problems: list[str]
+    # For general answers ("why us", salary, decline-to-answer demographics).
+    candidate: CandidateProfile | None = None
+    job: Any = None
 
 
 async def _session(deps: ApplyDeps, user_id: uuid.UUID) -> AsyncSession:
@@ -133,7 +140,6 @@ async def _load(session: AsyncSession, user_id: uuid.UUID, app: Application) -> 
     assert job is not None
     company = await session.get(Company, job.company_id) if job.company_id else None
     prefs = await session.get(UserPreferences, user_id)
-    profile = await session.get(UserProfile, user_id)
     problems: list[str] = []
     resume = await session.get(ResumeVersion, app.resume_version_id) if app.resume_version_id \
         else None
@@ -142,24 +148,12 @@ async def _load(session: AsyncSession, user_id: uuid.UUID, app: Application) -> 
         problems.append("The tailored resume has not been approved")
     if letter is not None and letter.status != DocumentStatus.APPROVED:
         problems.append("The cover letter has not been approved")
-    answers = (await session.scalars(select(UserVerifiedAnswer).where(
-        UserVerifiedAnswer.user_id == user_id))).all()
-    ctx = MappingContext(
-        first_name=profile.first_name if profile else None,
-        last_name=profile.last_name if profile else None,
-        email=profile.contact_email if profile else None,
-        phone=profile.phone if profile else None,
-        location=profile.location if profile else None,
-        linkedin=profile.linkedin_url if profile else None,
-        portfolio=profile.portfolio_url if profile else None,
+    ctx = await mapping_context(
+        session, user_id, company=company.name if company else None,
         cover_letter_text=letter.content if letter and letter.status == DocumentStatus.APPROVED
-        else None,
-        answers=[SavedAnswer(key=a.question_key, question=a.question_text, answer=a.answer,
-                             sensitive=a.sensitive, reuse_allowed=a.reuse_allowed)
-                 for a in answers],
-    )
+        else None)
     return _Loaded(
-        apply_url=job.apply_url or "", job_title=job.title,
+        apply_url=job.apply_url or "", job_id=job.id, job_title=job.title,
         company=company.name if company else None, status=S(app.status),
         mode=prefs.automation_mode if prefs else AutomationMode.RESEARCH_ONLY,
         paused=bool(prefs and prefs.automation_paused), ctx=ctx,
@@ -168,7 +162,8 @@ async def _load(session: AsyncSession, user_id: uuid.UUID, app: Application) -> 
         resume_version_id=resume.id if resume else None,
         cover_letter_id=letter.id if letter else None,
         daily_limit=prefs.daily_application_limit if prefs else 0,
-        total_limit=prefs.total_application_limit if prefs else None, problems=problems)
+        total_limit=prefs.total_application_limit if prefs else None, problems=problems,
+        candidate=await load_profile(session, user_id), job=job)
 
 
 def preview_hash(url: str, mapping: MappingResult, docs: dict[str, str]) -> str:
@@ -297,6 +292,7 @@ async def _browse(deps: ApplyDeps, inp: ApplyInput, data: _Loaded, adapter: ATSA
                         return await _blocked(deps, inp, data, blocker.kind, blocker.detail)
                 step_fields = await adapter.extract_fields(page)
                 step_map = map_fields(step_fields, data.ctx)
+                _add_general_answers(step_fields, step_map, data)
                 not_filled = await adapter.fill(page, step_map.filled)
                 for label in not_filled:
                     step_map.escalations.append(Escalation(
@@ -347,6 +343,29 @@ async def _browse(deps: ApplyDeps, inp: ApplyInput, data: _Loaded, adapter: ATSA
                 level="error", error=type(exc).__name__)
         return ApplyOutput(outcome="failed", detail=f"Browser failed: {type(exc).__name__}. "
                                                     "Nothing was submitted; safe to retry.")
+
+
+def _add_general_answers(fields: list[FormField], mapping: MappingResult,
+                         data: _Loaded) -> None:
+    """Answer what the user asked to have answered generally: "why us" and "about you" from
+    verified facts, salary and start date as open to discussion, and the form's own
+    decline option for a demographic question the user saved no answer to."""
+    if data.candidate is None:
+        return
+    filled = {f.name for f in mapping.filled}
+    never = {e.name for e in mapping.escalations if e.always_ask}
+    for f in fields:
+        if f.name in filled or f.name in never or f.kind in ("file", "hidden", "password"):
+            continue
+        ga = general_answers.answer(f, data.candidate, data.job, data.company)
+        if ga is None:
+            continue
+        mapping.filled.append(FilledField(
+            name=f.name, label=f.label, kind=f.kind, value=ga.value, source="general_answer",
+            source_ref=ga.kind, sensitive=general_answers.is_demographic(f),
+            required=f.required))
+        mapping.escalations = [e for e in mapping.escalations if e.name != f.name]
+        mapping.skipped_optional = [x for x in mapping.skipped_optional if x != f.label]
 
 
 async def _store_answers(session: AsyncSession, inp: ApplyInput, mapping: MappingResult,
@@ -412,8 +431,8 @@ async def _needs_input(deps: ApplyDeps, inp: ApplyInput, data: _Loaded, mapping:
         notify(session, inp.user_id, "questions_needed",
                f"{len(questions)} question{'s' if len(questions) != 1 else ''} need your "
                f"answer: {_title(data)}",
-               "Save answers in your profile, then prepare the submission again.",
-               f"/applications/{inp.application_id}")
+               "Answer once under Application answers: it is saved for every future "
+               "application, and this one continues on its own.", "/answers")
         await session.commit()
     return ApplyOutput(outcome="needs_input", detail=f"{len(questions)} required questions "
                        "need your answer", escalations=questions, preview_hash=digest,

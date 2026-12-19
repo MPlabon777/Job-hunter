@@ -117,8 +117,11 @@ async def test_assisted_fill_preview_approve_submit(client: httpx.AsyncClient,
     assert answers["Are you legally authorized to work in the United States?"]["answer"] == "Yes"
     sponsorship = "Will you now or in the future require sponsorship for employment visa status?"
     assert answers[sponsorship]["answer"] == "No"
-    assert "Gender" not in answers and "Veteran status" not in answers  # never guessed
-    assert "What are your salary expectations?" not in answers
+    # No saved answer: the user asked for general answers. Demographics take the form's own
+    # decline option (never a guess), salary is open to discussion.
+    assert answers["Gender"]["answer"] == "I don't wish to answer"
+    assert answers["Gender"]["source"] == "general_answer" and answers["Gender"]["sensitive"]
+    assert answers["What are your salary expectations?"]["answer"] == "Open to discussion"
     png = await client.get(f"/api/v1/applications/{app_id}/preview.png", headers=h)
     assert png.status_code == 200 and png.content[:4] == b"\x89PNG"
 
@@ -133,7 +136,7 @@ async def test_assisted_fill_preview_approve_submit(client: httpx.AsyncClient,
     sub = mock_ats.SUBMISSIONS[0]
     assert sub["fields"]["first_name"] == "Jane" and sub["fields"]["q_sponsorship"] == "No"
     assert sub["files"]["resume"] == "Jane_QTester_Resume.docx"  # last name parsed as "Q Tester"
-    assert "eeo_gender" not in sub["fields"] or sub["fields"]["eeo_gender"] == ""
+    assert sub["fields"]["eeo_gender"] == "I don't wish to answer"
 
     # Duplicate prevention: the application cannot be submitted again.
     again = (await client.post(f"/api/v1/applications/{app_id}/submission", headers=h)).json()
@@ -572,3 +575,76 @@ async def test_an_error_after_the_click_is_never_called_safe_to_retry(
     out = await _to_documents_approved(client, auth)
     assert "safe to retry" not in (out.get("halt_reason") or "").lower(), out
     assert out["application"]["status"] == "submitting"  # the sweep makes it uncertain
+
+
+async def test_answer_once_in_the_inbox_and_waiting_applications_continue(
+        client: httpx.AsyncClient, ats_url: str) -> None:
+    """A question no saved answer covers stops the application and appears once in the
+    inbox. Answering it there saves it for good and the application submits on its own;
+    the next form that asks it is filled without asking."""
+    auth = await _user_with_job(client, ats_url, "custom-10", mode="autonomous")
+    h = auth["headers"]
+    out = await _to_documents_approved(client, auth)
+    assert out["status"] == "halted" and out["application"]["status"] == "ready_to_submit"
+    app_id = out["application"]["id"]
+
+    inbox = (await client.get("/api/v1/profile/questions", headers=h)).json()
+    assert len(inbox) == 1
+    q = inbox[0]
+    assert q["question"] == "Describe a time you designed a Kafka consumer test harness."
+    assert q["key"] is None and not q["always_ask"]
+    assert [a["id"] for a in q["applications"]] == [app_id]
+
+    r = await client.post("/api/v1/profile/questions/answer", headers=h, json={
+        "question_id": q["id"], "answer": "I tested event APIs with Postman and pytest."})
+    assert r.status_code == 200, r.text
+    assert r.json()["resumed"] == [app_id]
+    detail = (await client.get(f"/api/v1/applications/{app_id}", headers=h)).json()
+    assert detail["status"] == "applied"
+    assert mock_ats.SUBMISSIONS[0]["fields"]["q_custom"].startswith("I tested event APIs")
+    assert (await client.get("/api/v1/profile/questions", headers=h)).json() == []
+
+    # The next application that asks it is not stopped.
+    async with get_sessionmaker()() as session:
+        await run_discovery(session, uuid.UUID(auth["user_id"]),
+                            {"mock": MockAdapter(ats_url, jobs=[_job("custom-11", "SDET II")])})
+        await session.commit()
+    jobs = (await client.get("/api/v1/jobs", headers=h)).json()
+    auth["job"] = next(j for j in jobs if j["apply_url"].endswith("custom-11"))
+    second = await _to_documents_approved(client, auth)
+    assert second["application"]["status"] == "applied", second
+    assert len(mock_ats.SUBMISSIONS) == 2
+
+
+async def test_answer_profile_saves_once_and_resumes(client: httpx.AsyncClient,
+                                                     ats_url: str) -> None:
+    """Without work-authorization answers the form stops; saving the answer profile (as at
+    sign-up) lets it continue without another step from the user."""
+    auth = await _user_with_job(client, ats_url, "nw-20", mode="autonomous", answers=False)
+    h = auth["headers"]
+    profile = (await client.get("/api/v1/profile/answer-profile", headers=h)).json()
+    keys = {q["key"]: q for q in profile["questions"]}
+    assert profile["answered"] == 0 and profile["total"] == len(keys) >= 40
+    assert keys["certify_true"]["suggestion"] == "Yes"
+    assert keys["current_employer"]["suggestion"]  # from the verified work history
+    assert keys["gender"]["suggestion"] is None  # self-identification is never suggested
+
+    out = await _to_documents_approved(client, auth)
+    assert out["status"] == "halted"
+    app_id = out["application"]["id"]
+    inbox = (await client.get("/api/v1/profile/questions", headers=h)).json()
+    assert {q["key"] for q in inbox} == {"work_authorization", "requires_sponsorship"}
+
+    r = await client.put("/api/v1/profile/answer-profile", headers=h, json={"answers": {
+        "work_authorization": "Yes", "requires_sponsorship": "No", "gender": "",
+        "relocation": "Yes"}})
+    assert r.status_code == 200, r.text
+    assert r.json()["resumed"] == [app_id]
+    assert (await client.get(f"/api/v1/applications/{app_id}", headers=h)).json()[
+        "status"] == "applied"
+    saved = (await client.get("/api/v1/profile/answer-profile", headers=h)).json()
+    assert saved["answered"] == 3
+
+    bad = await client.put("/api/v1/profile/answer-profile", headers=h,
+                           json={"answers": {"not_a_question": "x"}})
+    assert bad.status_code == 422
