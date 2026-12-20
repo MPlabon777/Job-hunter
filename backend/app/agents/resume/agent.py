@@ -30,6 +30,12 @@ PROMPT_VERSION = "resume-v1"
 MAX_BULLETS_FIRST_JOB = 8
 MAX_BULLETS_OTHER_JOBS = 4
 MAX_PROJECTS = 3
+# Bullets and projects that name the most skills are the candidate's strongest lines. They
+# stay in every version, so a posting that lists few skills (and so matches weaker lines by
+# chance wording) cannot push them out.
+CORE_BULLETS_FIRST_JOB = 2
+CORE_BULLETS_OTHER_JOBS = 1
+CORE_PROJECTS = 1
 
 
 class ResumeInput(BaseModel):
@@ -95,6 +101,29 @@ def _relevance(text: str, job_skills: set[str], job_words: set[str]) -> float:
     return direct * 3 + via * 2 + len(words & job_words) * 0.2
 
 
+def _strength(text: str) -> int:
+    return len(set(extract_skills(text)))
+
+
+def pick(items: list[FactRef], limit: int, core: int, job_skills: set[str],
+         job_words: set[str]) -> list[FactRef]:
+    """The `limit` lines to show: the `core` strongest lines always, then the most
+    job-relevant. Shown most relevant first, strength breaking ties; earlier lines on the
+    original resume win remaining ties."""
+    order = {id(item): i for i, item in enumerate(items)}
+    strongest = sorted(items, key=lambda b: (-_strength(b.text), order[id(b)]))[:core]
+    relevant = sorted(items, key=lambda b: (-_relevance(b.text, job_skills, job_words),
+                                            order[id(b)]))
+    chosen = list(strongest)
+    for item in relevant:
+        if len(chosen) >= limit:
+            break
+        if item not in chosen:
+            chosen.append(item)
+    return sorted(chosen, key=lambda b: (-(_relevance(b.text, job_skills, job_words)
+                                           + 0.5 * _strength(b.text)), order[id(b)]))
+
+
 def build_content(profile: CandidateProfile, job: JobPosting) -> dict[str, Any]:
     job_skills = set(job.required_skills)
     job_words = set(re.findall(r"[a-z]{5,}", (job.description_text or "").lower()))
@@ -108,15 +137,15 @@ def build_content(profile: CandidateProfile, job: JobPosting) -> dict[str, Any]:
     experience = []
     jobs = sorted(profile.jobs, key=lambda j: j.payload.get("start") or "", reverse=True)
     for index, job_fact in enumerate(jobs):
-        bullets = sorted(by_parent.get(job_fact.id, []),
-                         key=lambda b: _relevance(b.text, job_skills, job_words), reverse=True)
         limit = MAX_BULLETS_FIRST_JOB if index == 0 else MAX_BULLETS_OTHER_JOBS
+        core = CORE_BULLETS_FIRST_JOB if index == 0 else CORE_BULLETS_OTHER_JOBS
+        bullets = pick(by_parent.get(job_fact.id, []), limit, core, job_skills, job_words)
         experience.append({
             "fact_id": str(job_fact.id),
             "title": job_fact.payload.get("title"), "company": job_fact.payload.get("company"),
             "start": job_fact.payload.get("start"), "end": job_fact.payload.get("end"),
             "current": job_fact.payload.get("current"),
-            "bullets": [{"text": b.text, "fact_ids": [str(b.id)]} for b in bullets[:limit]],
+            "bullets": [{"text": b.text, "fact_ids": [str(b.id)]} for b in bullets],
         })
 
     # Only skill facts: a bullet such as "Led migration: moved tests to Playwright" must
@@ -124,10 +153,8 @@ def build_content(profile: CandidateProfile, job: JobPosting) -> dict[str, Any]:
     skill_groups = group_skills([(fid, profile.fact_texts[fid])
                                  for fid in profile.skill_fact_ids], job_skills)
 
-    projects = sorted(profile.projects,
-                      key=lambda p: _relevance(p.text, job_skills, job_words), reverse=True)
     project_out = []
-    for project in projects[:MAX_PROJECTS]:
+    for project in pick(profile.projects, MAX_PROJECTS, CORE_PROJECTS, job_skills, job_words):
         project_out.append({
             "fact_id": str(project.id), "name": project.payload.get("name"),
             "technologies": project.payload.get("technologies", []),
