@@ -1,0 +1,24 @@
+<!doctype html><html><head><title>Application: Senior SDET | Northwind</title><meta name="ats" content="mock-ats"><style>body{font-family:sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem}
+label{display:block;margin:.8rem 0 .2rem}input,select,textarea{width:100%;padding:.4rem}
+input[type=radio],input[type=checkbox]{width:auto;margin-right:.4rem}
+fieldset{margin:1rem 0}.req{color:#b00}
+.select__control{display:flex;border:1px solid #999;padding:.3rem;cursor:pointer}
+.select__value-container{flex:1;display:flex;gap:.3rem}.select__input{border:0;flex:1}
+.select__menu{border:1px solid #999;background:#fff}.select__option{padding:.3rem}
+.select__option:hover{background:#def}</style></head><body>
+<h1>Almost done</h1>
+<form id="final" method="post" action="/careers/positions/sdet-48213/submit">
+  <input type="hidden" name="step1" id="step1"><input type="hidden" name="step2" id="step2">
+  <fieldset><legend>Voluntary self-identification</legend>
+  <label for="gender">Gender</label><select id="gender" name="gender"><option value="">Select…</option><option value="Male">Male</option><option value="Female">Female</option><option value="Non-binary">Non-binary</option><option value="I don&#x27;t wish to answer">I don&#x27;t wish to answer</option></select>
+  <label for="veteran">Veteran status</label><select id="veteran" name="veteran"><option value="">Select…</option><option value="I am a protected veteran">I am a protected veteran</option><option value="I am not a protected veteran">I am not a protected veteran</option><option value="I don&#x27;t wish to answer">I don&#x27;t wish to answer</option></select>
+  </fieldset>
+  <label><input type="checkbox" name="terms" value="yes" required> I confirm the information
+  I gave is accurate</label>
+  <button type="submit" name="action" value="back">Back</button>
+  <button type="submit" id="submit_app">Submit application</button>
+</form>
+<script>
+document.getElementById('step1').value = sessionStorage.getItem('northwind-step1') || '';
+document.getElementById('step2').value = sessionStorage.getItem('northwind-step2') || '';
+</script></body></html>

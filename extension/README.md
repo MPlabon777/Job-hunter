@@ -62,10 +62,27 @@ there.
 
 ## Where it runs
 
-Automatically on common applicant tracking systems (Greenhouse, Lever, Ashby, Workable,
-Workday, SmartRecruiters, BambooHR, Recruitee, Breezy, Teamtailor, Personio) and on
-`localhost` (the mock ATS used in development). On any other site, open the application and
-click **Fill this page now** in the toolbar popup.
+On every website, including company career sites and application forms shown in a frame
+(such as embedded Greenhouse boards). On each page it checks whether there is a job
+application form: a resume upload with contact fields, three or more contact fields, or, on a
+page whose address, title or heading speaks of a job or application, contact fields with
+questions. Sign-in, search and newsletter forms are never treated as applications, and a form
+with a password field is never filled.
+
+Multi-step applications fill step by step, on their own, as long as filling on its own is on:
+
+- When new questions appear on the same page (the next step, or a follow-up question), they
+  are filled too.
+- When the next step opens on a new page of the same site, it is filled for the same job with
+  the same documents. A page that names another job (by its id in the address, or its title)
+  starts a new application.
+- Clicking **Next** or **Continue** is not counted as applying. Only the final submit is.
+
+Calls to Job-Hunter that fail because the server was busy or the extension was waking up are
+tried again, up to three times.
+
+If a page is not recognised, open the application and click **Fill this page now** in the
+toolbar popup.
 
 The panel can be minimized (–) or dragged by its title bar, and it tucks itself away when you
 click into a field it covers.

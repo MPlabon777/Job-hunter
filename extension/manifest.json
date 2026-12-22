@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Job-Hunter Autofill",
-  "version": "0.1.0",
-  "description": "Fills job applications from your verified Job-Hunter profile and attaches a tailored resume and cover letter. Never submits for you.",
+  "version": "0.2.0",
+  "description": "Fills job applications on any website from your verified Job-Hunter profile and attaches a tailored resume and cover letter. Never submits for you.",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -31,22 +31,8 @@
   ],
   "content_scripts": [
     {
-      "matches": [
-        "https://boards.greenhouse.io/*",
-        "https://job-boards.greenhouse.io/*",
-        "https://jobs.lever.co/*",
-        "https://jobs.ashbyhq.com/*",
-        "https://apply.workable.com/*",
-        "https://*.myworkdayjobs.com/*",
-        "https://jobs.smartrecruiters.com/*",
-        "https://*.bamboohr.com/careers/*",
-        "https://*.recruitee.com/*",
-        "https://*.breezy.hr/*",
-        "https://*.teamtailor.com/*",
-        "https://*.jobs.personio.com/*",
-        "http://localhost/*",
-        "http://127.0.0.1/*"
-      ],
+      "matches": ["https://*/*", "http://*/*"],
+      "all_frames": true,
       "js": [
         "src/content/formkit.js",
         "src/content/panel.js",

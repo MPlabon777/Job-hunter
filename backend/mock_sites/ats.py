@@ -21,6 +21,10 @@ Forms live at /{board}/jobs/{job_id}. The job id prefix picks a behaviour:
     closed-*     the posting is closed
     anything     a standard form with common screening and voluntary EEO questions
 
+/careers/positions/{slug} is a company career site with no known ATS: a multi-step
+application whose first page has no <form>, then questions on the same address, then a
+second page with the final submit.
+
 Submissions are kept in memory; GET /api/applications lets the status checker verify one.
 """
 
@@ -324,6 +328,106 @@ async def apply(board: str, job_id: str, request: Request) -> HTMLResponse:
         "job": f"{board}/{job_id}", "email": email, "confirmation": conf,
         "received_at": datetime.now(UTC).isoformat(), "files": files,
         "fields": {k: str(v) for k, v in form.items() if not hasattr(v, "filename")},
+    })
+    return RedirectResponse(f"/confirmation/{conf}", status_code=303)  # type: ignore[return-value]
+
+
+# ---- a company career site with no known applicant tracking system --------------------------
+#
+# /careers/positions/{slug} is a multi-step application as many company sites build it: no
+# <form> element on the first page, labels in their own words ("E-mail address", "Upload your
+# CV"), a "Next" button that swaps in the questions on the same address, then "Continue" to a
+# second page (a real <form>) with the self-identification questions and the final submit.
+
+CAREERS_STEP1 = """
+<div id="apply" class="apply-flow">
+  <h2>Your details</h2>
+  <div class="row"><label for="fullName">Full name *</label>
+    <input id="fullName" type="text" aria-required="true"></div>
+  <div class="row"><label for="mail">E-mail address *</label>
+    <input id="mail" type="email" aria-required="true"></div>
+  <div class="row"><label for="mobile">Mobile phone</label><input id="mobile" type="tel"></div>
+  <div class="row"><label for="cv">Upload your CV *</label>
+    <input id="cv" type="file" accept=".pdf,.docx"></div>
+  <button type="button" id="next">Next</button>
+</div>
+<script>
+(function () {
+  var step2 = '<h2>A few questions</h2>' +
+    '<div class="row"><label for="auth">Are you legally authorized to work in the United ' +
+    'States?</label><select id="auth" required><option value="">Choose</option>' +
+    '<option>Yes</option><option>No</option></select></div>' +
+    '<fieldset><legend>Will you now or in the future require sponsorship for employment visa ' +
+    'status?</legend><label><input type="radio" name="sponsor" value="Yes"> Yes</label>' +
+    '<label><input type="radio" name="sponsor" value="No"> No</label></fieldset>' +
+    '<div class="row"><label for="pay">What are your salary expectations?</label>' +
+    '<input id="pay" type="text"></div>' +
+    '<div class="row"><label for="why">Why do you want to work at Northwind?</label>' +
+    '<textarea id="why" rows="4"></textarea></div>' +
+    '<button type="button" id="continue">Continue</button>';
+  document.getElementById('next').addEventListener('click', function () {
+    var box = document.getElementById('apply');
+    var d = { name: document.getElementById('fullName').value,
+              email: document.getElementById('mail').value,
+              cv: (document.getElementById('cv').files[0] || {}).name || '' };
+    sessionStorage.setItem('northwind-step1', JSON.stringify(d));
+    box.innerHTML = step2;
+    document.body.setAttribute('data-step', '2');
+    document.getElementById('continue').addEventListener('click', function () {
+      var a = { auth: document.getElementById('auth').value,
+                pay: document.getElementById('pay').value,
+                why: document.getElementById('why').value };
+      sessionStorage.setItem('northwind-step2', JSON.stringify(a));
+      location.href = location.pathname + '/review';
+    });
+  });
+})();
+</script>"""
+
+
+@app.get("/careers/positions/{slug}", response_class=HTMLResponse)
+async def careers_job(slug: str) -> HTMLResponse:
+    return _page("Senior SDET | Careers at Northwind",
+                 "<header><nav>Northwind Careers</nav>"
+                 '<input type="search" aria-label="Search jobs" placeholder="Search jobs">'
+                 "</header><h1>Senior SDET</h1>"
+                 '<p class="location">Remote, United States</p>'
+                 "<p>Own Playwright and Selenium automation in Python, API tests with Postman, "
+                 "CI/CD with Jenkins, and SQL data checks.</p>" + CAREERS_STEP1)
+
+
+@app.get("/careers/positions/{slug}/review", response_class=HTMLResponse)
+async def careers_review(slug: str) -> HTMLResponse:
+    return _page("Application: Senior SDET | Northwind", f"""
+<h1>Almost done</h1>
+<form id="final" method="post" action="/careers/positions/{html.escape(slug)}/submit">
+  <input type="hidden" name="step1" id="step1"><input type="hidden" name="step2" id="step2">
+  <fieldset><legend>Voluntary self-identification</legend>
+  {_select("Gender", "gender", ["Male", "Female", "Non-binary", "I don't wish to answer"])}
+  {_select("Veteran status", "veteran", ["I am a protected veteran",
+                                        "I am not a protected veteran",
+                                        "I don't wish to answer"])}
+  </fieldset>
+  <label><input type="checkbox" name="terms" value="yes" required> I confirm the information
+  I gave is accurate</label>
+  <button type="submit" name="action" value="back">Back</button>
+  <button type="submit" id="submit_app">Submit application</button>
+</form>
+<script>
+document.getElementById('step1').value = sessionStorage.getItem('northwind-step1') || '';
+document.getElementById('step2').value = sessionStorage.getItem('northwind-step2') || '';
+</script>""")
+
+
+@app.post("/careers/positions/{slug}/submit", response_class=HTMLResponse)
+async def careers_submit(slug: str, request: Request) -> HTMLResponse:
+    form = await request.form()
+    conf = f"NW-{secrets.token_hex(4).upper()}"
+    fields = {k: str(v) for k, v in form.items()}
+    SUBMISSIONS.append({
+        "job": f"careers/{slug}", "email": json.loads(fields.get("step1") or "{}").get("email", ""),
+        "confirmation": conf, "received_at": datetime.now(UTC).isoformat(), "files": {},
+        "fields": fields,
     })
     return RedirectResponse(f"/confirmation/{conf}", status_code=303)  # type: ignore[return-value]
 
