@@ -18,6 +18,7 @@ Job-Hunter records the application as applied.
 
 import argparse
 import os
+import re
 import sys
 import tempfile
 import time
@@ -87,7 +88,9 @@ def run(shots: Path | None) -> None:
             tempfile.mkdtemp(prefix="jh-ext-"), channel="chromium", headless=True,
             executable_path=os.environ.get("CHROME_PATH") or None,
             viewport={"width": 1280, "height": 1000},
-            args=[f"--disable-extensions-except={EXTENSION}", f"--load-extension={EXTENSION}"])
+            args=[f"--disable-extensions-except={EXTENSION}", f"--load-extension={EXTENSION}",
+                  # A company career site on a domain of its own (served by the mock ATS).
+                  "--host-resolver-rules=MAP careers.northwind.test 127.0.0.1"])
         ctx.set_default_timeout(30000)
         ext_id = extension_id(ctx)
 
@@ -246,6 +249,56 @@ def run(shots: Path | None) -> None:
         expect(hyd.get_by_text("Thank you for applying!")).to_be_visible()
         sub = httpx.get(f"{ATS}/api/submissions").json()[-1]
         assert sub["fields"]["first_name"] == "Jane" and sub["files"], sub
+
+        # Any website: a company career site no ATS adapter knows, with a three-step
+        # application. Step 1 has no <form>; "Next" swaps in questions on the same address;
+        # "Continue" opens a second page. Every step fills on its own, for the same job.
+        port = ATS.rsplit(":", 1)[-1]
+        slug = f"sdet-{int(time.time())}"
+        car = ctx.new_page()
+        car.goto(f"http://careers.northwind.test:{port}/careers/positions/{slug}")
+        cpanel = car.locator("#job-hunter-panel")
+        expect(cpanel.get_by_text("Review the page, then submit it yourself")).to_be_visible(
+            timeout=60000)
+        expect(car.locator("#fullName")).to_have_value("Jane Tester")
+        expect(car.locator("#mail")).to_have_value(email)
+        expect(car.locator("#mobile")).to_have_value("+1 555 0100")
+        assert car.evaluate("() => document.getElementById('cv').files.length") == 1
+        expect(car.get_by_role("searchbox")).to_have_value("")  # the site search is left alone
+        shot(car, shots, "08-any-site-step-1")
+        car.locator("#next").click()  # the user moves on; the extension never clicks Next
+
+        expect(car.locator("#auth")).to_have_value("Yes", timeout=30000)
+        expect(car.locator("#pay")).to_have_value("Open to discussion")
+        expect(car.locator("#why")).not_to_have_value("")
+        expect(car.locator("input[name=sponsor]:checked")).to_have_count(0)  # for the user
+        shot(car, shots, "09-any-site-step-2")
+        car.get_by_role("radio", name="No").check()
+        car.locator("#continue").click()
+
+        expect(car).to_have_url(re.compile(r"/review$"))
+        expect(car.locator("#gender")).to_have_value("Male", timeout=30000)
+        expect(car.locator("#veteran")).to_have_value("I am not a protected veteran")
+        expect(car.locator("input[name=terms]")).not_to_be_checked()  # no saved answer
+        shot(car, shots, "10-any-site-step-3")
+        before = len(httpx.get(f"{ATS}/api/submissions").json())
+        time.sleep(1)
+        assert len(httpx.get(f"{ATS}/api/submissions").json()) == before  # nothing submitted
+        car.locator("input[name=terms]").check()
+        car.locator("#submit_app").click()
+        expect(car.get_by_text("Thank you for applying!")).to_be_visible()
+        sub = httpx.get(f"{ATS}/api/submissions").json()[-1]
+        assert sub["job"] == f"careers/{slug}" and sub["fields"]["gender"] == "Male", sub
+        # Recorded once, for the job of step 1 (step 3 reused it rather than reading
+        # "Almost done" as a new job).
+        deadline = time.time() + 10
+        mine: list = []
+        while time.time() < deadline and not mine:
+            mine = [a for a in httpx.get(f"{API}/api/v1/applications", headers=headers).json()
+                    if a.get("company") and "northwind" in a["company"].lower()]
+            time.sleep(0.5)
+        assert len(mine) == 1 and mine[0]["job_title"] == "Senior SDET", mine
+        assert mine[0]["status"] == "applied", mine
         ctx.close()
     print("extension e2e: OK")
 

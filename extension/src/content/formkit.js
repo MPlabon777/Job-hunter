@@ -134,29 +134,118 @@
     return [...out.values()];
   }
 
-  /** The form that looks like a job application, or null. Login and search forms are not. */
-  function findApplicationForm(doc) {
+  // Words that mark a page as part of a job application, in its address, title or heading.
+  const JOB_PAGE = /\b(apply|applying|application|applicant|career|careers|jobs?|position|vacanc|opening|recruit|hiring|candidate|talent)/i;
+  // Forms that are never applications, by their wording.
+  const NOT_APPLICATION = /\b(newsletter|subscribe|log ?in|sign ?in|sign ?up|search|job alert|password)\b/i;
+
+  /** Controls a person would fill in (not hidden, not buttons). */
+  function fillable(scope) {
+    return [...scope.querySelectorAll('input, select, textarea')].filter((c) => {
+      const k = kindOf(c);
+      return k !== 'hidden' && !SKIP_TYPES.has((c.getAttribute('type') || '').toLowerCase()) &&
+        (c.getAttribute('type') || '').toLowerCase() !== 'search' && !c.closest('[role="search"]');
+    });
+  }
+
+  /** How much a block of controls looks like a job application (0 = not at all). */
+  function applicationScore(scope, opts) {
+    const controls = fillable(scope);
+    if (!controls.length) return 0;
+    if (scope.querySelector('input[type="password"]')) return 0; // sign-ins are never automated
+    const labels = controls.map((c) => `${labelFor(c, scope)} ${c.name || ''}`.replace(/_/g, ' '));
+    const identity = IDENTITY.filter((re) => labels.some((l) => re.test(l))).length;
+    const resume = controls.some((c) => kindOf(c) === 'file' &&
+      RESUME.test(`${labelFor(c, scope)} ${c.name || ''}`));
+    // Questions: choices and long answers count on a later step of an application; on their
+    // own only questions that are worded as one or marked required count, so a job-search
+    // page's filter dropdowns are not mistaken for an application.
+    const anyQ = new Set();
+    const askedQ = new Set();
+    controls.forEach((c, i) => {
+      const k = kindOf(c);
+      if (k === 'file') return;
+      const id = c.name || c.id || `#${i}`;
+      const radioQ = k === 'radio' ? textOf(c.closest('fieldset')?.querySelector('legend')) : '';
+      const asked = /\?\s*$/.test(labels[i].trim()) || /\?\s*$/.test(radioQ) || c.required ||
+        c.getAttribute('aria-required') === 'true';
+      if (asked) askedQ.add(id);
+      if (k === 'select' || k === 'radio' || k === 'textarea' || isCombobox(c) || asked) anyQ.add(id);
+    });
+    const questions = askedQ.size;
+    const jobPage = !!(opts && opts.jobPage);
+    const continuing = !!(opts && opts.continuing);
+    const looksLike = (resume && identity >= 1) || identity >= 3 ||
+      (jobPage && identity >= 2) || (jobPage && identity >= 1 && questions >= 1) ||
+      (jobPage && questions >= 3) || (continuing && (identity >= 1 || anyQ.size >= 1 || resume));
+    if (!looksLike) return 0;
+    if (!resume && identity < 3 && controls.length <= 3) {
+      // A short form: make sure it is not a newsletter, search or sign-up box.
+      const text = norm(`${scope.getAttribute && (scope.getAttribute('action') || '')} ` +
+        `${scope.id || ''} ${scope.className || ''} ${labels.join(' ')} ` +
+        [...scope.querySelectorAll('button, input[type="submit"]')]
+          .map((b) => `${b.textContent || ''} ${b.value || ''}`).join(' '));
+      if (NOT_APPLICATION.test(text) && !continuing) return 0;
+    }
+    return 1 + identity + (resume ? 2 : 0) + Math.min(anyQ.size, 10) / 10;
+  }
+
+  /** Whether the page's address, title or main heading speaks of a job application. */
+  function isJobPage(doc) {
     const d = doc || document;
-    const candidates = [...d.querySelectorAll('form')];
-    if (!candidates.length) candidates.push(d.body);
+    const h = textOf(d.querySelector('h1'));
+    return JOB_PAGE.test(`${d.location ? d.location.href : ''} ${d.title || ''} ${h}`.replace(/[-_/]/g, ' ')) ||
+      !!jsonLdJob(d);
+  }
+
+  /**
+   * The form that looks like a job application, or null. Login, search and newsletter forms
+   * are not. Works on any site: a <form>, or on sites built without one, the block of the page
+   * that holds the fields. opts.continuing says this tab is already part-way through an
+   * application, so a later step with only questions on it counts too.
+   */
+  function findApplicationForm(doc, opts) {
+    const d = doc || document;
+    if (!d.body) return null;
+    const o = { jobPage: isJobPage(d), continuing: !!(opts && opts.continuing) };
     let best = null;
     let bestScore = 0;
-    for (const form of candidates) {
-      if (!form) continue;
-      const controls = [...form.querySelectorAll('input, select, textarea')];
-      if (controls.some((c) => kindOf(c) === 'password')) continue;
-      const labels = controls.filter((c) => kindOf(c) !== 'hidden')
-        .map((c) => `${labelFor(c, form)} ${c.name || ''}`.replace(/_/g, ' '));
-      const identity = IDENTITY.filter((re) => labels.some((l) => re.test(l))).length;
-      const resume = controls.some((c) => kindOf(c) === 'file' &&
-        RESUME.test(`${labelFor(c, form)} ${c.name || ''}`));
-      const score = identity + (resume ? 2 : 0);
-      if (((resume && identity >= 1) || identity >= 3) && score > bestScore) {
-        best = form;
-        bestScore = score;
-      }
+    for (const form of d.querySelectorAll('form')) {
+      const score = applicationScore(form, o);
+      if (score > bestScore) { best = form; bestScore = score; }
     }
-    return best;
+    if (best) return best;
+    // No <form> qualifies: React and Workday-style pages often have none. Use the smallest
+    // block that holds every fillable control outside forms.
+    const loose = fillable(d.body).filter((c) => !c.closest('form') && isVisible(c));
+    if (!loose.length) return null;
+    let block = loose[0].parentElement;
+    while (block && block !== d.body && !loose.every((c) => block.contains(c))) {
+      block = block.parentElement;
+    }
+    block = block || d.body;
+    return applicationScore(block, o) > 0 ? block : null;
+  }
+
+  /**
+   * A job's id in its address, when it has one (Greenhouse, Lever, Workday, most career
+   * sites), so later steps of the same application can be told from another job's form.
+   */
+  function jobRefOf(url) {
+    let u;
+    try { u = new URL(url); } catch { return null; }
+    const q = u.searchParams;
+    for (const k of ['gh_jid', 'token', 'jobId', 'job_id', 'jobid', 'jid', 'reqId', 'req',
+      'requisitionId', 'id']) {
+      const v = q.get(k);
+      if (v && /\d{3,}|^[0-9a-f-]{20,}$/i.test(v)) return `${k === 'token' ? 'gh_jid' : k}:${v}`;
+    }
+    const lever = u.pathname.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+    if (lever) return `uuid:${lever[0].toLowerCase()}`;
+    const wd = u.pathname.match(/_(R-?\d{3,}[\w-]*|JR-?\d{3,}[\w-]*|\d{4,})(?:\/|$)/i);
+    if (wd) return `req:${wd[1]}`;
+    const seg = u.pathname.match(/\/(?:jobs?|positions?|postings?|openings?|careers?|requisitions?|vacanc\w*)\/(?:[^/]*\/)*?([\w-]*\d{3,}[\w-]*)/i);
+    return seg ? `path:${seg[1]}` : null;
   }
 
   function hasCaptcha(root) {
@@ -210,6 +299,18 @@
     return '';
   }
 
+  /** The company of its own career site, from the domain: careers.northwind.com → Northwind. */
+  function companyFromHost(url) {
+    let host;
+    try { host = new URL(url).hostname; } catch { return ''; }
+    if (!host.includes('.') || /^[\d.]+$/.test(host) || /^\[/.test(host)) return '';
+    const parts = host.split('.');
+    if (parts.length < 2) return '';
+    // Two-part public suffixes: acme.co.uk, acme.com.au.
+    const n = /^(co|com|org|net|ac|gov)$/.test(parts[parts.length - 2]) && parts.length > 2 ? 3 : 2;
+    return titleCase(parts[parts.length - n] || '');
+  }
+
   function locationOf(job) {
     const loc = job && job.jobLocation;
     const first = Array.isArray(loc) ? loc[0] : loc;
@@ -242,6 +343,13 @@
     const at = title.match(/^(.*?)\s+(?:at|@|-|–|\|)\s+([^|–-]+)$/);
     if (at && company && at[2].toLowerCase().includes(company.toLowerCase())) title = clean(at[1]);
     if (!company && at) { title = clean(at[1]); company = clean(at[2]); }
+    // A company's own career site: "Careers at Northwind" in the tab title, or its domain.
+    if (!company) {
+      const m = clean(d.title).match(/\b(?:careers?|jobs?|work|working)\s+(?:at|@|with)\s+([^|–\-:]+)/i) ||
+        clean(d.title).match(/[|–-]\s*([^|–-]+?)\s+(?:careers?|jobs)\s*$/i);
+      company = m ? clean(m[1]) : companyFromHost(pageUrl);
+    }
+    company = company.replace(/^(?:careers?|jobs?)\s+(?:at|@)\s+/i, '');
     const location = locationOf(ld) ||
       textOf(d.querySelector('.posting-categories .location, .location, [class*="location"]'));
     let description = ld && ld.description ? htmlToText(ld.description, d) : '';
@@ -636,7 +744,7 @@
   }
 
   return {
-    KEY_ATTR, extractFields, findApplicationForm, hasCaptcha, readJob, companyFromUrl,
+    KEY_ATTR, extractFields, findApplicationForm, isJobPage, jobRefOf, hasCaptcha, readJob, companyFromUrl,
     applyValues, applyAll, readComboOptions, isCombobox, attachFile, markForUser, labelFor,
     waitForSettle, clearedValues, fileCleared,
   };

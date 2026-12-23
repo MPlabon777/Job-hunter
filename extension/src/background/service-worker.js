@@ -47,6 +47,20 @@ const handlers = {
   saveAnswer: (m) => client.saveAnswer(m.answer),
   markApplied: (m) => client.markApplied(m.jobId, m.body || {}),
   runOnActiveTab: () => runOnActiveTab(),
+  // The application a tab is part-way through, so the next page of a multi-page form fills
+  // for the same job with the same documents. Kept for the browser session only.
+  tabJob: async (_m, sender) => {
+    if (!sender.tab) return null;
+    const key = `tab:${sender.tab.id}`;
+    return (await chrome.storage.session.get(key))[key] || null;
+  },
+  tabJobSet: async (m, sender) => {
+    if (!sender.tab) return null;
+    const key = `tab:${sender.tab.id}`;
+    if (m.job) await chrome.storage.session.set({ [key]: m.job });
+    else await chrome.storage.session.remove(key);
+    return null;
+  },
   openDashboard: async (m) => {
     const { dashboardUrl } = await client.settings();
     await chrome.tabs.create({ url: `${dashboardUrl}${m.path || ''}` });
@@ -54,13 +68,17 @@ const handlers = {
   },
 };
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const handler = msg && handlers[msg.type];
   if (!handler) return false;
   Promise.resolve()
-    .then(() => handler(msg))
+    .then(() => handler(msg, sender || {}))
     .then((data) => sendResponse({ ok: true, data: data === undefined ? null : data }))
     .catch((err) => sendResponse({ ok: false, error: {
       status: err.status || 0, code: err.code || 'error', message: err.message || String(err) } }));
   return true; // keep the channel open for the async answer
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  chrome.storage.session.remove(`tab:${tabId}`).catch(() => {});
 });

@@ -15,7 +15,12 @@
   let panel = null;
   let running = false;
   let lastUrl = null;
-  let state = { jobId: null, resumeId: null, letterId: null, form: null, recorded: false };
+  let state = { jobId: null, resumeId: null, letterId: null, form: null, recorded: false,
+    title: null };
+  // Names of the fields already given a plan on this page. A field that appears later (the
+  // next step of a multi-step form, or a follow-up question) gets one too.
+  let planned = new Set();
+  let autoOn = false;
   // After a fill, the answers and documents given to the page, so they can be put back if
   // the page re-renders and clears them (see guard below).
   let filled = null;
@@ -45,7 +50,9 @@
   /** The application form as it is now: pages that hydrate late swap the node for a new one. */
   function currentForm() {
     if (state.form && state.form.isConnected) return state.form;
-    state.form = kit.findApplicationForm(document) || document.body;
+    state.form = kit.findApplicationForm(document,
+      { continuing: !!state.jobId || continuing === true }) ||
+      document.body;
     return state.form;
   }
 
@@ -54,15 +61,33 @@
     if (panel && !panel.host.isConnected) document.documentElement.append(panel.host);
   }
 
-  function send(type, payload) {
+  function sendOnce(type, payload) {
     return new Promise((resolve, reject) => {
       chrome.runtime.sendMessage({ type, ...payload }, (res) => {
-        if (chrome.runtime.lastError) { reject(new Error(chrome.runtime.lastError.message)); return; }
-        if (!res) { reject(new Error('No answer from the extension')); return; }
+        if (chrome.runtime.lastError) {
+          reject(Object.assign(new Error(chrome.runtime.lastError.message), { transient: true }));
+          return;
+        }
+        if (!res) { reject(Object.assign(new Error('No answer from the extension'), { transient: true })); return; }
         if (res.ok) resolve(res.data);
         else reject(Object.assign(new Error(res.error.message), res.error));
       });
     });
+  }
+
+  // A sleeping service worker, a dropped connection or a busy server is worth another try;
+  // a refusal (signed out, paused, bad request) is not.
+  const RETRY_STATUS = new Set([0, 429, 502, 503, 504]);
+  async function send(type, payload, attempts = 3) {
+    for (let i = 1; ; i += 1) {
+      try {
+        return await sendOnce(type, payload);
+      } catch (err) {
+        const retry = err.transient || (RETRY_STATUS.has(err.status) && err.code !== 'automation_paused');
+        if (!retry || i >= attempts) throw err;
+        await new Promise((r) => setTimeout(r, 800 * i));
+      }
+    }
   }
 
   function ensurePanel() {
@@ -100,6 +125,22 @@
     return done;
   }
 
+  /**
+   * The job this tab is already applying to, if this page is a later step of it: same site,
+   * started within the hour, and not a different job's id or title.
+   */
+  async function earlierStep(page) {
+    let saved = null;
+    try { saved = await send('tabJob', {}); } catch { return null; }
+    if (!saved || saved.origin !== location.origin || Date.now() - saved.at > 3600000) return null;
+    const ref = kit.jobRefOf(location.href);
+    if (ref && saved.ref && ref !== saved.ref) return null;
+    if (ref && saved.ref && ref === saved.ref) return saved;
+    const ldTitle = document.querySelector('script[type="application/ld+json"]') ? page.title : null;
+    if (ldTitle && saved.title && ldTitle.toLowerCase() !== saved.title.toLowerCase()) return null;
+    return saved;
+  }
+
   async function run(trigger) {
     if (running) return;
     running = true;
@@ -118,21 +159,36 @@
       state.form = null;
       currentForm();
 
-      p.progress('Reading the job');
-      const job = await send('resolveJob', { page: kit.readJob(document, location.href) });
-      state.jobId = job.job_id;
-
-      if (settings.tailor) {
-        p.progress(`Preparing your resume and cover letter for ${job.title}`);
-        const docs = await send('materials', { jobId: job.job_id, options: {
-          useLlm: settings.useLlm, trigger } });
-        state.resumeId = docs.resume ? docs.resume.id : null;
-        state.letterId = docs.cover_letter ? docs.cover_letter.id : null;
+      if (!state.jobId) {
+        const page = kit.readJob(document, location.href);
+        const earlier = await earlierStep(page);
+        if (earlier) {
+          // A later step of an application this tab started: same job, same documents.
+          Object.assign(state, { jobId: earlier.jobId, resumeId: earlier.resumeId,
+            letterId: earlier.letterId, title: earlier.title });
+        } else {
+          p.progress('Reading the job');
+          const job = await send('resolveJob', { page });
+          Object.assign(state, { jobId: job.job_id, title: job.title, resumeId: null,
+            letterId: null });
+          if (settings.tailor) {
+            p.progress(`Preparing your resume and cover letter for ${job.title}`);
+            const docs = await send('materials', { jobId: job.job_id, options: {
+              useLlm: settings.useLlm, trigger } });
+            state.resumeId = docs.resume ? docs.resume.id : null;
+            state.letterId = docs.cover_letter ? docs.cover_letter.id : null;
+          }
+        }
+        send('tabJobSet', { job: { origin: location.origin, ref: kit.jobRefOf(location.href),
+          jobId: state.jobId, resumeId: state.resumeId, letterId: state.letterId,
+          title: state.title, at: Date.now() } }).catch(() => {});
       }
+      const job = { job_id: state.jobId, title: state.title };
 
       p.progress('Filling the form');
       let form = currentForm();
       const fields = await kit.readComboOptions(kit.extractFields(form), form);
+      planned = new Set(fields.map((f) => f.name));
       const plan = await send('fillPlan', { body: {
         job_id: job.job_id, page_url: location.href, fields, trigger,
         resume_version_id: state.resumeId, cover_letter_id: state.letterId,
@@ -163,6 +219,11 @@
       };
       startGuard();
     } catch (err) {
+      if (err.code === 'not_found' || err.status === 404) {
+        // The job or document behind this tab's application is gone: start over next time.
+        state.jobId = null;
+        send('tabJobSet', { job: null }).catch(() => {});
+      }
       if (err.code === 'automation_paused') {
         p.offer('Automation is paused, so nothing was filled automatically.');
       } else {
@@ -182,6 +243,7 @@
         note: how === 'submit' ? 'Recorded when the form was submitted' : null,
       } });
       state.recorded = true;
+      send('tabJobSet', { job: null }).catch(() => {});
       if (how === 'button') ensurePanel().info('Recorded as applied in Job-Hunter.');
     } catch (err) {
       if (how === 'button') ensurePanel().error(err.message || String(err), false);
@@ -192,7 +254,13 @@
     if (!settings.recordOnSubmit || !form || form.tagName !== 'FORM' || form.__jhWatched) return;
     form.__jhWatched = true;
     // Listen only. The user's own click submits the form; this just notes that it happened.
-    form.addEventListener('submit', () => { recordApplied('submit'); }, { capture: true });
+    // Multi-step forms submit on "Next" too; only a final button counts as applying.
+    form.addEventListener('submit', (e) => {
+      const b = e.submitter;
+      const text = b ? `${b.textContent || ''} ${b.value || ''} ${b.getAttribute('aria-label') || ''}` : '';
+      if (/\b(next|continue|save|back|previous)\b/i.test(text) && !/\b(submit|apply)\b/i.test(text)) return;
+      recordApplied('submit');
+    }, { capture: true });
   }
 
   // ---- guard: put answers back when the page clears them --------------------------------
@@ -247,26 +315,75 @@
     }
   }
 
+  // Cheap test run on every page change, before the real look: a page with fewer than two
+  // fillable controls is not an application form.
+  function worthALook() {
+    return document.querySelectorAll('input:not([type="hidden"]), select, textarea').length >= 2;
+  }
+
+  let continuing = null; // whether this tab is part-way through an application (asked once)
+
   async function maybeStart() {
     restorePanel();
-    // Same page, but the form we worked on is gone and nothing is guarding it: the page
-    // re-rendered it before a fill could finish, so start again.
-    const replaced = state.form && !state.form.isConnected && !running && !guardTimer;
-    if (location.href === lastUrl && !replaced) return;
-    const form = kit.findApplicationForm(document);
+    if (running) return;
+    if (!worthALook()) return;
+    // Same address: a fill already happened here. New fields (the next step of a form that
+    // stays on one address, or a follow-up question) get filled on their own.
+    const replaced = state.form && !state.form.isConnected && !guardTimer;
+    if (location.href === lastUrl && !replaced) { if (state.jobId) checkNewFields(); return; }
+    if (continuing === null) {
+      try {
+        const saved = await send('tabJob', {});
+        continuing = !!(saved && saved.origin === location.origin &&
+          Date.now() - saved.at < 3600000);
+      } catch { continuing = false; }
+    }
+    const form = kit.findApplicationForm(document, { continuing: continuing || !!state.jobId });
     if (!form) return;
+    const sameApplication = state.jobId && lastUrl && !state.recorded &&
+      new URL(lastUrl).origin === location.origin && !differentJob(lastUrl);
     lastUrl = location.href;
-    state = { jobId: null, resumeId: null, letterId: null, form, recorded: false };
+    if (!sameApplication) {
+      state = { jobId: null, resumeId: null, letterId: null, form, recorded: false, title: null };
+    } else {
+      state.form = form; // the next step of the same application, on a new address
+    }
+    planned = new Set();
     let status;
     try { status = await send('status'); } catch { return; }
     if (!status.signedIn) return;
     if (status.settings.dashboardUrl && location.href.startsWith(status.settings.dashboardUrl)) return;
-    if (status.settings.autoFill && status.paused !== true) run('auto');
+    autoOn = !!status.settings.autoFill && status.paused !== true;
+    if (autoOn) run('auto');
     else ensurePanel().offer(status.paused ? 'Automation is paused.' : 'This looks like a job application.');
+  }
+
+  /** Whether this address names another job than the earlier one (by id, or by title). */
+  function differentJob(earlierUrl) {
+    const a = kit.jobRefOf(earlierUrl);
+    const b = kit.jobRefOf(location.href);
+    if (a && b) return a !== b;
+    if (!document.querySelector('script[type="application/ld+json"]')) return false;
+    const t = kit.readJob(document, location.href).title;
+    return !!(t && state.title && t.toLowerCase() !== state.title.toLowerCase());
+  }
+
+  /** Fill fields that appeared after the last fill, if filling on its own is on. */
+  function checkNewFields() {
+    if (!autoOn || running || state.recorded) return;
+    const form = currentForm();
+    if (!form || form === document.body && !kit.findApplicationForm(document, { continuing: true })) return;
+    const fresh = kit.extractFields(form).filter((f) => !planned.has(f.name));
+    if (fresh.length) run('auto');
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg && msg.type === 'jh:run') {
+      // The message reaches every frame of the tab; only the page itself and frames that hold
+      // an application form (such as an embedded job board) answer it.
+      if (window !== window.top && !kit.findApplicationForm(document, { continuing: true })) {
+        return false;
+      }
       lastUrl = location.href;
       run(msg.trigger || 'manual');
       sendResponse({ ok: true });
@@ -278,7 +395,7 @@
   let timer = null;
   const observer = new MutationObserver(() => {
     clearTimeout(timer);
-    timer = setTimeout(maybeStart, 600);
+    timer = setTimeout(maybeStart, 700);
   });
   observer.observe(document.documentElement, { childList: true, subtree: true });
   maybeStart();
