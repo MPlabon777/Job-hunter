@@ -35,7 +35,7 @@ from tests.fixtures.resumes import SAMPLE_TEXT_RESUME  # noqa: E402
 
 API = os.environ.get("API_URL", "http://localhost:8000")
 ATS = os.environ.get("ATS_URL", "http://localhost:8100")
-EXTENSION = ROOT / "extension"
+EXTENSION = Path(os.environ.get("EXTENSION_DIR") or ROOT / "extension")
 PASSWORD = "correct horse battery staple"
 
 
