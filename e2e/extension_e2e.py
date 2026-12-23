@@ -374,6 +374,13 @@ def run(shots: Path | None) -> None:
             "YES")
         expect(wk.locator("input[name=QA_12768169][value=false]")).to_be_checked()
         expect(wk.locator("#cover_letter")).not_to_have_value("")
+        # A written question, drafted from the verified resume and marked to check.
+        essay = wk.locator("#QA_essay")
+        expect(essay).to_have_value(re.compile(r"Built a Playwright framework that cut "
+                                               r"regression time by 35%"))
+        expect(essay).to_have_attribute("data-jh-draft", "1")
+        expect(wpanel.get_by_text(re.compile(r"Drafted answers: check before you submit"))
+               ).to_be_visible()
         shot(wk, shots, "15-workable")
         wk.locator("[data-ui=apply-button]").click()
         expect(wk.get_by_text("Thank you for applying!")).to_be_visible()
@@ -381,6 +388,38 @@ def run(shots: Path | None) -> None:
         assert sub["fields"]["QA_12768168"] == "true", sub
         assert sub["fields"]["QA_12768169"] == "false", sub
         assert sub["files"].get("resume", "").endswith(".docx"), sub
+        assert "Playwright framework" in sub["fields"]["QA_essay"], sub
+
+        # A site that refuses the submission ("access the application from a different
+        # browser"): nothing is recorded as applied, and the panel says what happened.
+        def applied_count() -> int:
+            return sum(1 for a in httpx.get(f"{API}/api/v1/applications", headers=headers).json()
+                       if a["status"] == "applied")
+
+        # The Workable submit is recorded once its confirmation page has loaded.
+        deadline = time.time() + 20
+        while time.time() < deadline and not any(
+                a["status"] == "applied" and (a.get("company") or "") == "Skylight Frame"
+                for a in httpx.get(f"{API}/api/v1/applications", headers=headers).json()):
+            time.sleep(0.5)
+        assert any(a["status"] == "applied" and (a.get("company") or "") == "Skylight Frame"
+                   for a in httpx.get(f"{API}/api/v1/applications", headers=headers).json())
+        before_applied = applied_count()
+        rf = ctx.new_page()
+        rf.goto(f"{ATS}/acme-robotics/jobs/refuse-{int(time.time())}")
+        rpanel2 = rf.locator("#job-hunter-panel")
+        expect(rpanel2.get_by_text("Review the page, then submit it yourself")).to_be_visible(
+            timeout=60000)
+        rf.get_by_label("No").last.check()
+        rf.locator("#submit_app").click()
+        expect(rf.get_by_text("different browser")).to_be_visible()
+        expect(rf.locator("#job-hunter-panel").get_by_text("did not accept the application")
+               ).to_be_visible(timeout=20000)
+        time.sleep(7)
+        assert applied_count() == before_applied
+        assert not any(s["job"].startswith("acme-robotics/refuse-")
+                       for s in httpx.get(f"{ATS}/api/submissions").json())
+        shot(rf, shots, "12-refused-not-recorded")
         ctx.close()
     print("extension e2e: OK")
 

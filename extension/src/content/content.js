@@ -342,7 +342,9 @@
     filled.values.push(...plan.values.filter((v) => names.has(v.name)));
     filled.files.push(...files.map((f) => f.cached));
     filled.escalations.push(...plan.escalations);
-    return { plan, report, files,
+    const drafts = plan.values.filter((v) => v.source === 'drafted_answer' && names.has(v.name));
+    kit.markDraft(form, drafts.map((d) => d.name));
+    return { plan, report, files, drafts,
       general: plan.values.filter((v) => v.source === 'general_answer' && names.has(v.name)) };
   }
 
@@ -425,11 +427,12 @@
       const notes = [...new Set(passes.flatMap((x) => x.plan.notes))]
         .filter((n) => !/^Answered \d+ common question/.test(n));
       const general = all('general');
+      const drafts = all('drafts');
       if (general.length) notes.push('Read the general answers above before you submit.');
       if (state.docsError) notes.push(`Your documents could not all be prepared. ${state.docsError}`);
       if (kit.hasCaptcha(document)) notes.push('This page has a CAPTCHA. Complete it yourself.');
       p.result({ report: all('report'), files: all('files'), needs: needsShown, notes, general,
-        jobId: state.jobId });
+        drafts, jobId: state.jobId });
       startGuard();
     } catch (err) {
       if (err.code === 'not_found' || err.status === 404) {
@@ -472,8 +475,57 @@
       const b = e.submitter;
       const text = b ? `${b.textContent || ''} ${b.value || ''} ${b.getAttribute('aria-label') || ''}` : '';
       if (/\b(next|continue|save|back|previous)\b/i.test(text) && !/\b(submit|apply)\b/i.test(text)) return;
-      recordApplied('submit');
+      notePendingSubmit();
     }, { capture: true });
+  }
+
+  // ---- after the user's submit: record it only once the site has taken it ---------------
+  //
+  // Some sites answer a submit with "We couldn't process your request. Please access the
+  // application from a different browser": then nothing was sent, and recording it as
+  // applied would be wrong. The submit is noted as pending (kept for the tab, so it survives
+  // the page changing) and recorded a few seconds later, or on the next page, unless the
+  // site refused it.
+
+  const PENDING_MS = 120000;
+  let pendingTimer = null;
+
+  function notePendingSubmit() {
+    if (!state.jobId || state.recorded) return;
+    const pending = { jobId: state.jobId, resumeId: state.resumeId, letterId: state.letterId,
+      url: location.href, at: Date.now() };
+    send('tabPendingSet', { pending }).catch(() => {});
+    clearTimeout(pendingTimer);
+    pendingTimer = setTimeout(() => settlePending(pending), 6000);
+  }
+
+  /** Record a pending submit, or drop it if the page shows the site refused it. */
+  async function settlePending(pending) {
+    if (!pending || Date.now() - pending.at > PENDING_MS) {
+      send('tabPendingSet', { pending: null }).catch(() => {});
+      return;
+    }
+    const refused = kit.refusalIn(document.body ? document.body.innerText || document.body.textContent : '');
+    send('tabPendingSet', { pending: null }).catch(() => {});
+    if (refused) {
+      state.recorded = false;
+      ensurePanel().error('The site did not accept the application. It said: “' + refused +
+        '” Nothing was recorded as applied. Try submitting again in a moment, or in a fresh ' +
+        'Chrome window; if it keeps happening, apply on the company\'s own site.', false);
+      return;
+    }
+    Object.assign(state, { jobId: pending.jobId, resumeId: pending.resumeId,
+      letterId: pending.letterId });
+    await recordApplied('submit');
+  }
+
+  // A submit noted on the previous page of this tab: settle it once this page has loaded.
+  async function checkPending() {
+    let pending = null;
+    try { pending = await send('tabPendingGet', {}); } catch { return; }
+    if (!pending || pending.url === location.href && pendingTimer) return;
+    await kit.waitForSettle(document, { quietMs: 800, maxMs: 6000 });
+    await settlePending(pending);
   }
 
   // ---- guard: put answers back when the page clears them --------------------------------
@@ -643,5 +695,6 @@
     timer = setTimeout(maybeStart, 700);
   });
   observer.observe(document.documentElement, { childList: true, subtree: true });
+  if (window === window.top) checkPending();
   maybeStart();
 })();

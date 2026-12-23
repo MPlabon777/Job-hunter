@@ -134,6 +134,27 @@ Self-identification answers are matched exactly: a saved "Male" never becomes "C
 and "Asian" never becomes "South Asian". To prefer a more specific answer with a fallback, save
 them in order separated by `|`, for example `South Asian | Asian`.
 
+## Written questions
+
+Open-ended questions with no saved answer ("Tell us about a time you improved a test
+framework", "How do you approach mentoring?") are drafted from your verified resume: the
+skills the question names that you verifiably have, and your most relevant bullets, quoted as
+they are. Drafts are outlined in blue on the page and listed in the panel under **Drafted
+answers: check before you submit**; the outline goes once you edit the text. A question your
+verified facts do not cover (it names a tool no fact mentions, or nothing in your resume is
+relevant) is left for you, with the reason. Nothing is invented.
+
+## When a site refuses the submission
+
+Some sites answer a submit with a message such as "We couldn't process your request. Please
+access the application from a different browser and try again." The extension records an
+application as applied only after the site has taken it: a submit is kept as pending, and
+recorded a few seconds later (or on the confirmation page) unless the page shows a refusal.
+When it does, nothing is recorded and the panel says what the site said. The extension does
+not change how the browser identifies itself and does not touch the site's own checks: it
+runs in Chrome's isolated extension context, makes no requests from the page, changes no
+headers, and never clicks Submit.
+
 ## Security notes
 
 - The extension talks only to your Job-Hunter server, from its service worker. Pages never see

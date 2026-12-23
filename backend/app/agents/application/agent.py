@@ -569,13 +569,19 @@ async def _click_and_record(deps: ApplyDeps, inp: ApplyInput, data: _Loaded,
         challenge = None
         with contextlib.suppress(Exception):  # a page still loading answers nothing: skip
             challenge = await asyncio.wait_for(adapter.detect_challenge(page), timeout=2)
-        if challenge and not posted:
+        # The site refusing this browser outright ("please use a different browser") is its
+        # answer to the click: the form was not taken, whatever was posted. It is never
+        # retried here; the user finishes it in their own Chrome with the extension.
+        refused = challenge is not None and challenge.kind == "browser_refused"
+        if challenge and (not posted or refused):
             async with await _session(deps, inp.user_id) as session:
                 app = await apps.get(session, inp.user_id, inp.application_id)
-                await apps.transition(session, app, S.READY_TO_SUBMIT, ACTOR,
-                                      {"reason": "captcha challenge after submit click"})
+                await apps.transition(session, app, S.READY_TO_SUBMIT, ACTOR, {
+                    "reason": "site refused the automated browser" if refused
+                    else "captcha challenge after submit click"})
                 await session.commit()
-            rec.log("The site asked for a CAPTCHA; nothing was sent", level="warning")
+            rec.log("The site refused the automated browser; handed to the user" if refused
+                    else "The site asked for a CAPTCHA; nothing was sent", level="warning")
             return await _blocked(deps, inp, data, challenge.kind, challenge.detail)
 
     async with await _session(deps, inp.user_id) as session:

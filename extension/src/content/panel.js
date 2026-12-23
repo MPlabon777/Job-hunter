@@ -376,6 +376,14 @@
           el('span', { class: `badge${f.status === 'approved' ? ' ok' : ''}` },
             f.status === 'approved' ? 'approved' : 'draft')))));
       }
+      if (r.drafts && r.drafts.length) {
+        parts.push(el('h4', {}, `Drafted answers: check before you submit (${r.drafts.length})`));
+        parts.push(el('ul', {}, ...r.drafts.map((g) => el('li', {
+          class: 'need draft', title: 'Show this field', onclick: () => this.actions.focus(g.name),
+        }, `${lead(g.label)}${g.value.length > 90 ? `${g.value.slice(0, 90)}…` : g.value}`))));
+        parts.push(el('div', { class: 'muted' },
+          'Written from your verified resume only. Edit them in your own words where you like.'));
+      }
       if (r.general && r.general.length) {
         parts.push(el('h4', {}, `General answers (${r.general.length})`));
         parts.push(el('ul', {}, ...r.general.map((g) => el('li', {

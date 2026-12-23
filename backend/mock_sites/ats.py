@@ -18,6 +18,9 @@ Forms live at /{board}/jobs/{job_id}. The job id prefix picks a behaviour:
                  soon after the form is first filled, the form is swapped for a fresh empty
                  copy and nodes the page did not render are dropped (as React hydration
                  does), so anything filled or inserted too early is lost
+    refuse-*     submitting is refused like a site that turns away automated browsers ("We
+                 couldn't process your request. Please access the application from a
+                 different browser and try again."); nothing is recorded
     closed-*     the posting is closed
     anything     a standard form with common screening and voluntary EEO questions
 
@@ -314,6 +317,11 @@ async def posting_page(board: str, job_id: str) -> HTMLResponse:
                  f'<a href="/{html.escape(board)}/jobs/{html.escape(job_id)}">Apply</a>')
 
 
+REFUSED_HTML = ('<div class="error" role="alert"><h1>Oops!</h1><p>We couldn\'t process your '
+                'request. Please access the application from a different browser and try '
+                "again.</p></div>")
+
+
 @app.get("/login", response_class=HTMLResponse)
 async def login() -> HTMLResponse:
     return _page("Sign in", '<h1>Sign in to continue</h1><form id="login"><label for="u">Email'
@@ -327,6 +335,8 @@ async def apply(board: str, job_id: str, request: Request) -> HTMLResponse:
     form = await request.form()
     if job_id.startswith("error-"):
         return _page("Error", "<h1>Something went wrong</h1><p>Please try again later.</p>", 500)
+    if job_id.startswith("refuse-"):
+        return _page("Request blocked", REFUSED_HTML, 403)
     if job_id.startswith("captcha-") and not form.get("g-recaptcha-response"):
         return _page("Error", '<div class="error">Please complete the CAPTCHA.</div>', 400)
     missing = [k for k in ("first_name", "last_name", "email", "phone", "q_work_auth",
@@ -530,6 +540,10 @@ async def workable_form(account: str, code: str) -> HTMLResponse:
         + _wk_yes_no("QA_12768168", "Are you legally authorized to work in the United States "
                      "without sponsorship?")
         + _wk_yes_no("QA_12768169", "Will you now or in the future require visa sponsorship?")
+        + '<div class="field"><span id="QA_essay_label" class="label">Tell us about a time you '
+          'improved a test automation framework. *</span><textarea id="QA_essay" '
+          'name="QA_essay" aria-labelledby="QA_essay_label" aria-required="true" '
+          'maxlength="1000"></textarea></div>'
         + '<button type="submit" data-ui="apply-button">Submit application</button></form>'
         + WK_JS)
     return _page(f"Senior QA Engineer - {company}", body)
