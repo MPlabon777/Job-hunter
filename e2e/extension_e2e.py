@@ -299,6 +299,35 @@ def run(shots: Path | None) -> None:
             time.sleep(0.5)
         assert len(mine) == 1 and mine[0]["job_title"] == "Senior SDET", mine
         assert mine[0]["status"] == "applied", mine
+
+        # Workable markup, as on a real form: the resume drop zone's label is an icon with
+        # SVG fallback text, and yes/no questions are radio groups named by aria-labelledby.
+        # "Authorized ... without sponsorship?" takes both saved answers.
+        r = httpx.put(f"{API}/api/v1/profile/answers", headers=headers, json={
+            "question_key": "requires_sponsorship",
+            "question_text": "Will you now or in the future need visa sponsorship?",
+            "answer": "No"})
+        assert r.status_code == 200, r.text
+        wk = ctx.new_page()
+        wk.goto(f"{ATS}/workable/skylight-frame/j/W{int(time.time())}/apply/")
+        wpanel = wk.locator("#job-hunter-panel")
+        expect(wpanel.get_by_text("Review the page, then submit it yourself")).to_be_visible(
+            timeout=60000)
+        expect(wk.locator("#firstname")).to_have_value("Jane")
+        assert wk.evaluate("() => document.getElementById('input_files_input').files.length") == 1
+        expect(wpanel.get_by_text("Unrecognized file upload")).to_have_count(0)
+        expect(wk.locator("input[name=QA_12768168][value=true]")).to_be_checked()
+        expect(wk.locator("[data-ui=QA_12768168] [role=radio][aria-checked=true]")).to_have_text(
+            "YES")
+        expect(wk.locator("input[name=QA_12768169][value=false]")).to_be_checked()
+        expect(wk.locator("#cover_letter")).not_to_have_value("")
+        shot(wk, shots, "11-workable")
+        wk.locator("[data-ui=apply-button]").click()
+        expect(wk.get_by_text("Thank you for applying!")).to_be_visible()
+        sub = httpx.get(f"{ATS}/api/submissions").json()[-1]
+        assert sub["fields"]["QA_12768168"] == "true", sub
+        assert sub["fields"]["QA_12768169"] == "false", sub
+        assert sub["files"].get("resume", "").endswith(".docx"), sub
         ctx.close()
     print("extension e2e: OK")
 

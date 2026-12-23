@@ -327,6 +327,30 @@ def _is_no(answer: str) -> bool:
     return answer.strip().lower() in NO
 
 
+# "Are you legally authorized to work in the United States without sponsorship?" asks two
+# things at once. Its answer comes from both saved answers, never from one of them alone:
+# Yes only if authorized and not needing sponsorship.
+AUTHORIZED_WITHOUT_SPONSORSHIP = re.compile(
+    r"\bwork\b.{0,120}\bwithout\b.{0,60}sponsor|"
+    r"\bwork\b.{0,120}\band (do not|don.?t|will not|won.?t) (now or in the future )?"
+    r"(need|require).{0,40}sponsor", re.I)
+
+
+def authorized_without_sponsorship(ctx: MappingContext) -> tuple[str | None, str]:
+    """Yes, No, or None (not enough saved), with the keys it came from."""
+    def saved(key: str) -> str | None:
+        a = next((x for x in ctx.answers if x.key == key), None)
+        return a.answer.strip().lower() if a and a.answer.strip() else None
+
+    auth, sponsor = saved("work_authorization"), saved("requires_sponsorship")
+    refs = "work_authorization+requires_sponsorship"
+    if auth in NO or sponsor in YES:
+        return "No", refs
+    if auth in YES and sponsor in NO:
+        return "Yes", refs
+    return None, refs
+
+
 def map_fields(fields: list[FormField], ctx: MappingContext) -> MappingResult:
     result = MappingResult()
     profile_values = {
@@ -380,6 +404,25 @@ def map_fields(fields: list[FormField], ctx: MappingContext) -> MappingResult:
 
         if ALWAYS_ASK.search(f.label):
             escalate("Only you can answer this one, on the form itself", always=True)
+            continue
+
+        if AUTHORIZED_WITHOUT_SPONSORSHIP.search(f.label):
+            answer, refs = authorized_without_sponsorship(ctx)
+            if answer is None:
+                escalate("Needs both your work authorization and sponsorship answers",
+                         key=None)
+                continue
+            if f.options:
+                value = fit_option(answer, f.options)
+                if value is None:
+                    escalate(f"“{answer}” is not one of the options", key=None)
+                    continue
+            elif f.kind in ("select", "radio"):
+                escalate("The choices could not be read", key=None)
+                continue
+            else:
+                value = answer
+            fill(value, "saved_answer", refs)
             continue
 
         if sensitive:
