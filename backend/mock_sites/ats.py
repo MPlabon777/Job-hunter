@@ -21,6 +21,8 @@ Forms live at /{board}/jobs/{job_id}. The job id prefix picks a behaviour:
     closed-*     the posting is closed
     anything     a standard form with common screening and voluntary EEO questions
 
+/{board}/postings/{job_id} is a job posting with no form, linking to the application.
+
 /careers/positions/{slug} is a company career site with no known ATS: a multi-step
 application whose first page has no <form>, then questions on the same address, then a
 second page with the final submit.
@@ -288,6 +290,22 @@ async def form(board: str, job_id: str, request: Request) -> HTMLResponse:
     if job_id.startswith("hydrate-"):
         parts.append(HYDRATE_JS)
     return _page(f"{company} — application", "".join(parts))
+
+
+@app.get("/{board}/postings/{job_id}", response_class=HTMLResponse)
+async def posting_page(board: str, job_id: str) -> HTMLResponse:
+    """A job posting with no form on it: a description and a link to the application."""
+    company = _company(board)
+    data = {"@context": "https://schema.org", "@type": "JobPosting", "title": "Senior SDET",
+            "hiringOrganization": {"@type": "Organization", "name": company},
+            "jobLocation": {"@type": "Place", "address": {"addressLocality": "Remote"}},
+            "description": "<p>Own Playwright automation in Python, test Kafka event streams, "
+                           "and run suites on Kubernetes.</p>"}
+    return _page(f"Senior SDET at {company}",
+                 f'<script type="application/ld+json">{json.dumps(data)}</script>'
+                 "<h1>Senior SDET</h1><p>Own Playwright automation in Python, test Kafka event "
+                 "streams, and run suites on Kubernetes.</p>"
+                 f'<a href="/{html.escape(board)}/jobs/{html.escape(job_id)}">Apply</a>')
 
 
 @app.get("/login", response_class=HTMLResponse)

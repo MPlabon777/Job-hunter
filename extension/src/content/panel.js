@@ -41,6 +41,31 @@
     button.b { border: 1px solid #d1d5db; background: #fff; border-radius: 8px; padding: 5px 10px;
       cursor: pointer; font: inherit; }
     button.b.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+    button.b:disabled { opacity: .55; cursor: default; }
+    button.link { background: none; border: 0; padding: 0; color: #2563eb; cursor: pointer;
+      font: inherit; font-size: 12px; }
+    .box.collapsed .match { display: none; }
+    .match { padding: 10px 12px; border-bottom: 1px solid #f3f4f6; }
+    .match:empty { display: none; }
+    .fit { display: flex; align-items: center; gap: 10px; }
+    .score { font-size: 20px; font-weight: 700; }
+    .score.high { color: #166534; } .score.mid { color: #92400e; } .score.low { color: #6b7280; }
+    .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+    .chip { border: 1px solid #e5e7eb; background: #f9fafb; border-radius: 999px;
+      padding: 1px 8px; font: inherit; font-size: 12px; color: #374151; }
+    button.chip { cursor: pointer; border-style: dashed; border-color: #d97706; }
+    button.chip:hover { background: #fffbeb; }
+    .chip.ok { background: #f0fdf4; border-color: #bbf7d0; color: #166534; }
+    .bar { height: 5px; border-radius: 999px; background: #f3f4f6; margin: 6px 0; }
+    .bar i { display: block; height: 100%; border-radius: 999px; background: #2563eb; }
+    .q { border-top: 1px solid #f3f4f6; padding: 8px 0; }
+    .q .label { cursor: pointer; }
+    .q .label:hover { text-decoration: underline; }
+    .q .why { color: #6b7280; font-size: 12px; }
+    .q input, .q select, .q textarea { width: 100%; box-sizing: border-box; margin-top: 4px;
+      padding: 5px 7px; border: 1px solid #d1d5db; border-radius: 8px; font: inherit;
+      background: #fff; color: inherit; }
+    .q .done { color: #166534; font-size: 12px; }
     .muted { color: #6b7280; font-size: 12px; margin-top: 8px; }
   `;
 
@@ -49,6 +74,7 @@
     for (const [k, v] of Object.entries(attrs || {})) {
       if (k === 'class') n.className = v;
       else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else if (k === 'style') n.style.cssText = v; // the page's CSP may refuse a style attribute
       else n.setAttribute(k, v);
     }
     for (const k of kids) if (k != null) n.append(k);
@@ -58,6 +84,9 @@
   // "Why us?: answer" reads badly; a label that already ends a sentence needs no colon.
   const lead = (label) => (/[?:.]$/.test(label) ? `${label} ` : `${label}: `);
 
+  const LEVEL = { highly_relevant: ['high', 'Strong match'], moderately_relevant: ['mid', 'Fair match'],
+    low_relevance: ['low', 'Weak match'], rejected: ['low', 'Breaks one of your rules'] };
+
   class Panel {
     constructor(actions) {
       this.actions = actions;
@@ -66,6 +95,9 @@
       this.shadow.append(el('style', {}, CSS));
       this.box = el('div', { class: 'box', role: 'dialog', 'aria-label': 'Job-Hunter' });
       this.bodyEl = el('div', { class: 'body' });
+      this.matchEl = el('div', { class: 'match' });
+      this.editors = new Map(); // field name -> the control in the panel that answers it
+      this.drafts = new Map();
       this.countEl = el('span', { class: 'count' });
       this.minBtn = el('button', { class: 'min', title: 'Minimize', 'aria-label': 'Minimize',
         onclick: () => this.setCollapsed(!this.collapsed) }, '–');
@@ -73,7 +105,7 @@
         this.countEl, this.minBtn,
         el('button', { class: 'x', title: 'Close', 'aria-label': 'Close',
           onclick: () => this.close() }, '×'));
-      this.box.append(this.head, this.bodyEl);
+      this.box.append(this.head, this.matchEl, this.bodyEl);
       this.shadow.append(this.box);
       document.documentElement.append(this.host);
       this.collapsed = false;
@@ -82,9 +114,14 @@
       this._onFocus = (e) => {
         // While filling, the extension itself focuses fields (to open dropdowns): ignore that.
         if (this.busy || this.collapsed || !e.target || !e.target.getBoundingClientRect) return;
-        if (this.covers(e.target)) this.setCollapsed(true);
+        if (this.covers(e.target)) { this.setCollapsed(true); this.tucked = true; }
       };
+      // It tucked itself away for a field; come back once the user has left the fields.
+      this._onBlur = () => setTimeout(() => {
+        if (this.tucked && document.activeElement === document.body) this.setCollapsed(false);
+      }, 150);
       document.addEventListener('focusin', this._onFocus, true);
+      document.addEventListener('focusout', this._onBlur, true);
     }
 
     /** True when the panel overlaps this element on screen. */
@@ -96,6 +133,7 @@
 
     setCollapsed(on) {
       this.collapsed = on;
+      this.tucked = false;
       this.box.classList.toggle('collapsed', on);
       this.minBtn.textContent = on ? '+' : '–';
       this.minBtn.title = on ? 'Expand' : 'Minimize';
@@ -126,12 +164,16 @@
 
     close() {
       document.removeEventListener('focusin', this._onFocus, true);
+      document.removeEventListener('focusout', this._onBlur, true);
       this.host.remove();
       if (this.actions.onClose) this.actions.onClose();
     }
 
     _set(...nodes) {
       this.busy = false;
+      // What the user typed here but has not saved survives a refill of the page.
+      for (const [name, i] of this.editors) if (i.value.trim()) this.drafts.set(name, i.value);
+      this.editors = new Map();
       this.bodyEl.replaceChildren(...nodes.filter(Boolean));
     }
 
@@ -160,15 +202,174 @@
       this.bodyEl.append(this.restoredEl);
     }
 
+    // ---- the match card -------------------------------------------------------------------
+
+    /** On a job posting: nothing is read or sent until the user clicks. */
+    offerMatch() {
+      this._set(el('div', { class: 'status' }, 'How well does this job fit you?'),
+        el('div', { class: 'row' }, el('button', { class: 'b primary',
+          onclick: () => this.actions.checkMatch() }, 'Check my match')));
+    }
+
+    /** Score, skills found and missing keywords. m.added: skills confirmed since the resume. */
+    match(m) {
+      const [level, words] = LEVEL[m.category] || LEVEL.low_relevance;
+      const total = m.matched.length + m.missing.length;
+      const parts = [el('div', { class: 'fit' },
+        el('span', { class: `score ${level}` }, m.score == null ? '–' : `${m.score}%`),
+        el('span', {}, words, el('div', { class: 'muted', style: 'margin: 0' }, total
+          ? `${m.matched.length} of ${total} skills in the posting are in your profile`
+          : 'This page names no specific skills')))];
+      for (const d of [...m.disqualifiers, ...m.warnings]) parts.push(el('div', { class: 'note' }, d));
+      if (m.missing.length) {
+        parts.push(el('h4', {}, 'Missing keywords'));
+        parts.push(el('div', { class: 'chips' }, ...m.missing.map((s) => el('button', {
+          class: 'chip', title: 'Do you have this skill?', onclick: () => this._confirmSkill(s),
+        }, `+ ${s}`))));
+      }
+      this.confirmEl = el('div', { 'aria-live': 'polite' });
+      parts.push(this.confirmEl);
+      if (m.matched.length) {
+        parts.push(el('details', {}, el('summary', { class: 'muted' }, 'Skills you have'),
+          el('div', { class: 'chips' }, ...m.matched.map((s) => el('span', { class: 'chip ok' }, s)))));
+      }
+      const row = [];
+      if (m.added && m.added.length) {
+        row.push(el('button', { class: 'b primary', onclick: () => this.actions.rebuild() },
+          `Update my resume with ${m.added.join(', ')}`));
+      }
+      row.push(m.saved ? el('span', { class: 'badge ok' }, 'Saved')
+        : el('button', { class: 'b', onclick: () => this.actions.saveJob() }, 'Save job'));
+      parts.push(el('div', { class: 'row' }, ...row));
+      this.matchEl.replaceChildren(...parts);
+    }
+
+    /** A skill goes on resumes only after the user says, in so many words, that they have it. */
+    _confirmSkill(skill) {
+      const clear = () => this.confirmEl.replaceChildren();
+      this.confirmEl.replaceChildren(el('div', { class: 'note' },
+        `Do you really have ${skill}? It will be added to your verified skills and can appear on ` +
+        'your resumes.',
+        el('div', { class: 'row' },
+          el('button', { class: 'b primary', onclick: (e) => {
+            e.target.disabled = true;
+            this.actions.addSkill(skill);
+          } }, 'Yes, I have it'),
+          el('button', { class: 'b', onclick: clear }, 'No'))));
+    }
+
+    matchError(message) {
+      if (this.confirmEl && this.confirmEl.isConnected) {
+        this.confirmEl.replaceChildren(el('div', { class: 'err' }, message));
+      } else {
+        this.matchEl.replaceChildren(el('div', { class: 'err' }, message));
+      }
+    }
+
+    // ---- questions answered in the panel --------------------------------------------------
+
+    /** One question left for the user, with a control to answer it here when that can work. */
+    _question(n) {
+      const row = el('div', { class: 'q', 'data-q': n.name },
+        el('div', { class: 'label', title: 'Show this field',
+          onclick: () => this.actions.focus(n.name) },
+        `${n.label || n.name}${n.required ? ' (required)' : ''}`),
+        el('div', { class: 'why' }, n.reason));
+      if (!n.editable) return row;
+      const f = n.field;
+      const name = `Answer: ${n.label || n.name}`;
+      let input;
+      if (f.options.length || f.kind === 'checkbox') {
+        const options = f.options.length ? f.options : ['Yes'];
+        input = el('select', { 'aria-label': name }, el('option', { value: '' }, 'Choose…'),
+          ...options.map((o) => el('option', { value: o }, o)));
+      } else {
+        input = f.kind === 'textarea' ? el('textarea', { 'aria-label': name, rows: '3' })
+          : el('input', { 'aria-label': name, type: ['number', 'date'].includes(f.kind) ? f.kind : 'text' });
+        if (f.max_length) input.maxLength = f.max_length;
+      }
+      if (this.drafts.has(n.name)) input.value = this.drafts.get(n.name);
+      input.addEventListener('input', () => this._count());
+      this.editors.set(n.name, input);
+      row.append(input);
+      if (f.kind === 'textarea') {
+        const hint = el('div', { class: 'why', 'aria-live': 'polite' });
+        row.append(el('button', { class: 'link', onclick: async () => {
+          hint.textContent = 'Looking through your resume…';
+          const d = await this.actions.draft(n);
+          hint.textContent = d.text ? 'From your verified resume. Edit it to answer the question.'
+            : d.reason;
+          if (d.text) { input.value = d.text; this._count(); }
+        } }, 'Start from my resume'), hint);
+      }
+      return row;
+    }
+
+    _count() {
+      if (!this.answerBtn) return;
+      const n = [...this.editors.values()].filter((i) => i.value.trim()).length;
+      this.answerBtn.disabled = n === 0;
+      this.answerBtn.textContent = n > 1 ? `Fill and remember (${n})` : 'Fill and remember';
+    }
+
+    /** The user answered a question on the page itself: offer to remember that answer. */
+    typed(name, value) {
+      const input = this.editors.get(name);
+      if (!input) return;
+      input.value = value;
+      this._count();
+    }
+
+    async _answerAll() {
+      const items = [...this.editors].map(([name, i]) => ({ name, value: i.value.trim() }))
+        .filter((x) => x.value);
+      if (!items.length) return;
+      this.answerBtn.disabled = true;
+      this.answerNote.textContent = 'Filling…';
+      const res = await this.actions.answer(items);
+      for (const r of res.items) {
+        const row = [...this.bodyEl.querySelectorAll('.q')].find((q) => q.dataset.q === r.name);
+        if (!row || !r.ok) continue;
+        this.editors.delete(r.name);
+        this.drafts.delete(r.name);
+        const label = row.querySelector('.label');
+        row.replaceChildren(label, el('div', { class: 'done' }, r.message));
+      }
+      this.answerNote.textContent = res.error || '';
+      const left = this.bodyEl.querySelectorAll('.q').length -
+        this.bodyEl.querySelectorAll('.q .done').length;
+      this.countEl.textContent = left ? `· ${left} need you` : '';
+      this.needsTitle.textContent = left ? `Needs you (${left})` : 'All questions answered';
+      this._count();
+      if (!this.editors.size) this.answerBtn.remove();
+    }
+
     result(r) {
+      this._set();
+      this.answerBtn = null;
       const filled = r.report.filter((x) => x.result === 'filled');
       const kept = r.report.filter((x) => x.result === 'kept');
       this.countEl.textContent = r.needs.length ? `· ${r.needs.length} need you` : '';
       const parts = [];
+      const done = filled.length + kept.length + r.files.length;
+      parts.push(el('div', { class: 'bar', role: 'img',
+        'aria-label': `${done} of ${done + r.needs.length} answered` },
+      el('i', { style: `width: ${Math.round((100 * done) / Math.max(1, done + r.needs.length))}%` })));
       parts.push(el('div', { class: 'status' },
         `Filled ${filled.length} field${filled.length === 1 ? '' : 's'}` +
         (r.files.length ? ` and attached ${r.files.length} document${r.files.length === 1 ? '' : 's'}` : '') +
         '. Review the page, then submit it yourself.'));
+      if (r.needs.length) {
+        this.needsTitle = el('h4', {}, `Needs you (${r.needs.length})`);
+        parts.push(this.needsTitle, ...r.needs.map((n) => this._question(n)));
+        if (r.needs.some((n) => n.editable)) {
+          this.answerBtn = el('button', { class: 'b primary', disabled: '',
+            onclick: () => this._answerAll() }, 'Fill and remember');
+          this.answerNote = el('div', { class: 'why err', 'aria-live': 'polite' });
+          parts.push(this.answerBtn, this.answerNote, el('div', { class: 'muted' },
+            'Answer here or on the page. Remembered answers fill every later form.'));
+        }
+      }
       if (r.files.length) {
         parts.push(el('h4', {}, 'Documents'));
         parts.push(el('ul', {}, ...r.files.map((f) => el('li', {}, `${f.label}: ${f.filename}`,
@@ -180,12 +381,6 @@
         parts.push(el('ul', {}, ...r.general.map((g) => el('li', {
           class: 'need', title: 'Show this field', onclick: () => this.actions.focus(g.name),
         }, `${lead(g.label)}${g.value.length > 90 ? `${g.value.slice(0, 90)}…` : g.value}`))));
-      }
-      if (r.needs.length) {
-        parts.push(el('h4', {}, `Needs you (${r.needs.length})`));
-        parts.push(el('ul', {}, ...r.needs.map((n) => el('li', {
-          class: 'need', title: 'Show this field', onclick: () => this.actions.focus(n.name),
-        }, `${lead(`${n.label || n.name}${n.required ? ' (required)' : ''}`)}${n.reason}`))));
       }
       if (kept.length) {
         parts.push(el('div', { class: 'muted' },
@@ -199,7 +394,8 @@
         el('button', { class: 'b', onclick: () => this.actions.dashboard() }, 'Dashboard'));
       parts.push(row);
       parts.push(el('div', { class: 'muted' }, 'Job-Hunter never submits for you.'));
-      this._set(...parts);
+      this.bodyEl.replaceChildren(...parts);
+      this._count();
     }
 
     info(message) {

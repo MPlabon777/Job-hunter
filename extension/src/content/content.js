@@ -15,8 +15,14 @@
   let panel = null;
   let running = false;
   let lastUrl = null;
-  let state = { jobId: null, resumeId: null, letterId: null, form: null, recorded: false,
-    title: null };
+  // docs: a promise while the tailored documents are being made, else null. docsError: why
+  // they could not be made. match: the job's match card.
+  const newState = (form) => ({ jobId: null, resumeId: null, letterId: null, form: form || null,
+    recorded: false, title: null, docs: null, docsError: null, match: null, addedSkills: [] });
+  let state = newState();
+  // The job of a posting the user checked their match on. Kept apart from state, which is about
+  // an application being filled.
+  let viewed = null;
   // Names of the fields already given a plan on this page. A field that appears later (the
   // next step of a multi-step form, or a follow-up question) gets one too.
   let planned = new Set();
@@ -41,7 +47,9 @@
   function noteUser(e) {
     if (filling || !e.isTrusted || !e.target || !e.target.getAttribute) return;
     const k = e.target.getAttribute(kit.KEY_ATTR);
-    if (k) touched.add(k);
+    if (!k) return;
+    touched.add(k);
+    if (panel && e.type === 'change') panel.typed(k, kit.answerOf(document, k));
   }
 
   const isPanelRecord = (r) => [...r.addedNodes, ...r.removedNodes].length > 0 &&
@@ -95,7 +103,23 @@
     panel = new JHPanel({
       run: () => run('manual'),
       markApplied: () => recordApplied('button'),
-      dashboard: () => send('openDashboard', { path: state.jobId ? `/jobs/${state.jobId}` : '' }),
+      dashboard: () => send('openDashboard', { path: jobId() ? `/jobs/${jobId()}` : '' }),
+      checkMatch,
+      saveJob: () => matchAction(async () => {
+        await send('saveJob', { jobId: jobId() });
+        return { ...currentMatch(), saved: true };
+      }),
+      addSkill: (skill) => matchAction(async () => {
+        const m = await send('addSkill', { jobId: jobId(), skill });
+        return { ...m, added: [...(currentMatch().added || []), skill] };
+      }),
+      rebuild,
+      answer: answerFromPanel,
+      draft: async (n) => {
+        try {
+          return await send('draftAnswer', { question: n.label, maxLength: n.field.max_length });
+        } catch (err) { return { text: null, reason: err.message }; }
+      },
       focus: (name) => {
         const target = document.querySelector(`[${kit.KEY_ATTR}="${CSS.escape(name)}"]`);
         if (target) {
@@ -125,6 +149,125 @@
     return done;
   }
 
+  // ---- the match card ---------------------------------------------------------------------
+
+  const jobId = () => state.jobId || (viewed && viewed.jobId) || null;
+  const currentMatch = () => (state.jobId ? state.match : viewed && viewed.match) || {};
+
+  function showMatch(owner, m) {
+    owner.match = m;
+    if (panel && (owner === state || (owner === viewed && !state.jobId))) panel.match(m);
+  }
+
+  /** Load the match beside the filling. It is an extra: a failure never gets in the way. */
+  function loadMatch(trigger) {
+    const owner = state;
+    if (owner.match) { showMatch(owner, owner.match); return; }
+    send('match', { jobId: owner.jobId, options: { trigger } })
+      .then((m) => showMatch(owner, m)).catch(() => {});
+  }
+
+  /** Save the job or add a skill, then show the match card as it now is. */
+  async function matchAction(fn) {
+    const owner = state.jobId ? state : viewed;
+    try { showMatch(owner, await fn()); } catch (err) {
+      if (panel) panel.matchError(err.message || String(err));
+    }
+  }
+
+  /** On a job posting, after the user asked for it: read the job and show how well it fits. */
+  async function checkMatch() {
+    const p = ensurePanel();
+    p.progress('Checking your match');
+    try {
+      const job = await send('resolveJob', { page: kit.readJob(document, location.href) });
+      viewed = { jobId: job.job_id, title: job.title, match: null };
+      showMatch(viewed, await send('match', { jobId: job.job_id, options: { trigger: 'manual' } }));
+      p.info(job.submitted_at ? 'You already applied to this job.'
+        : 'When you open the application form, it is filled for this job.');
+    } catch (err) {
+      p.error(err.message || String(err), false);
+    }
+  }
+
+  /** Make the resume and cover letter again, now that skills were added, and swap them in. */
+  async function rebuild() {
+    const owner = state.jobId ? state : viewed;
+    if (running || !owner) return;
+    running = true;
+    try {
+      const { settings } = await send('status');
+      ensurePanel().progress('Updating your resume and cover letter');
+      const docs = await send('materials', { jobId: owner.jobId, options: {
+        useLlm: settings.useLlm, regenerate: true, trigger: 'manual' } }, 1);
+      owner.match = { ...owner.match, added: [] };
+      showMatch(owner, owner.match);
+      if (owner !== state) { panel.info('Your resume for this job is updated.'); return; }
+      Object.assign(state, { resumeId: docs.resume ? docs.resume.id : state.resumeId,
+        letterId: docs.cover_letter ? docs.cover_letter.id : state.letterId });
+      saveTabJob();
+      const form = currentForm();
+      const fields = kit.extractFields(form).filter((f) => f.kind === 'file');
+      const plan = await planFor(fields, settings, 'manual', false);
+      // The user asked for the new version, so it replaces the one attached before.
+      const files = await attachDocuments(form, plan.files, { ...settings, overwrite: true });
+      if (filled) {
+        filled.files = files.map((f) => f.cached).concat(filled.files.filter((old) =>
+          !files.some((f) => f.cached.name === old.name)));
+      }
+      panel.info(files.length ? 'The updated documents are attached. Review them before you submit.'
+        : 'Your resume for this job is updated.');
+    } catch (err) {
+      ensurePanel().error(err.message || String(err), false);
+    } finally {
+      running = false;
+    }
+  }
+
+  // ---- answers given in the panel ---------------------------------------------------------
+
+  let needsShown = []; // the questions listed in the panel, with their fields
+
+  /** Put the user's answers on the page and save them, so no later form asks again. */
+  async function answerFromPanel(items) {
+    const form = currentForm();
+    kit.extractFields(form);
+    const values = items.map((x) => {
+      const n = needsShown.find((q) => q.name === x.name);
+      return { name: x.name, label: n.label, kind: n.field.kind, value: x.value,
+        sensitive: !!n.sensitive };
+    });
+    const report = await quietly(() => kit.applyAll(form, values, { overwrite: true }));
+    const placed = new Set(report.filter((r) => r.result === 'filled').map((r) => r.name));
+    for (const v of values) {
+      if (!placed.has(v.name)) continue;
+      const el = document.querySelector(`[${kit.KEY_ATTR}="${CSS.escape(v.name)}"]`);
+      const mark = el && el.closest('[data-jh-needs-you]');
+      if (mark) {
+        mark.style.outline = '';
+        mark.removeAttribute('data-jh-needs-you');
+        mark.removeAttribute('title');
+      }
+    }
+    if (filled) {
+      filled.values = filled.values.filter((v) => !placed.has(v.name))
+        .concat(values.filter((v) => placed.has(v.name)));
+      filled.escalations = filled.escalations.filter((e) => !placed.has(e.name));
+    }
+    try {
+      const saved = await send('savePanelAnswers', { jobId: state.jobId,
+        answers: values.map((v) => {
+          const n = needsShown.find((q) => q.name === v.name);
+          return { question: n.label, kind: n.field.kind, options: n.field.options, answer: v.value };
+        }) });
+      return { items: values.map((v, i) => ({ name: v.name, ok: true,
+        message: `${placed.has(v.name) ? 'Filled' : 'Set it on the page yourself'}. Remembered for ` +
+          `${saved[i].covers ? `every form that asks: ${saved[i].covers}` : 'this question on every form.'}` })) };
+    } catch (err) {
+      return { items: [], error: `${placed.size ? 'Filled, but not remembered' : 'Not saved'}: ${err.message}` };
+    }
+  }
+
   /**
    * The job this tab is already applying to, if this page is a later step of it: same site,
    * started within the hour, and not a different job's id or title.
@@ -141,6 +284,99 @@
     return saved;
   }
 
+  function saveTabJob() {
+    send('tabJobSet', { job: { origin: location.origin, ref: kit.jobRefOf(location.href),
+      jobId: state.jobId, resumeId: state.resumeId, letterId: state.letterId,
+      title: state.title, at: Date.now() } }).catch(() => {});
+  }
+
+  async function startJob(p) {
+    const page = kit.readJob(document, location.href);
+    const earlier = await earlierStep(page);
+    if (earlier) {
+      // A later step of an application this tab started: same job, same documents.
+      Object.assign(state, { jobId: earlier.jobId, resumeId: earlier.resumeId,
+        letterId: earlier.letterId, title: earlier.title });
+    } else {
+      p.progress('Reading the job');
+      const job = await send('resolveJob', { page });
+      Object.assign(state, { jobId: job.job_id, title: job.title, resumeId: null, letterId: null });
+    }
+    saveTabJob();
+  }
+
+  /** Make (or find) this job's tailored documents in the background. */
+  function startDocuments(settings, trigger) {
+    const owner = state;
+    owner.docsError = null;
+    owner.docs = send('materials', { jobId: owner.jobId, options: {
+      useLlm: settings.useLlm, trigger } }).then((docs) => {
+      owner.resumeId = docs.resume ? docs.resume.id : null;
+      owner.letterId = docs.cover_letter ? docs.cover_letter.id : null;
+      owner.docsError = (docs.problems || []).join(' ') || null;
+      if (owner === state) saveTabJob();
+    }).catch((err) => { owner.docsError = err.message || String(err); })
+      .finally(() => { owner.docs = null; });
+  }
+
+  const planFor = (fields, settings, trigger, pending) => send('fillPlan', { body: {
+    job_id: state.jobId, page_url: location.href, fields, trigger,
+    resume_version_id: state.resumeId, cover_letter_id: state.letterId,
+    allow_drafts: settings.allowDrafts, general_answers: settings.generalAnswers,
+    documents_pending: pending,
+  } });
+
+  /** Fill these fields and remember what was filled, so the guard can put it back. */
+  async function fillFields(fields, settings, trigger, pending) {
+    const plan = await planFor(fields, settings, trigger, pending);
+    // The page may have re-rendered while the plan was being made.
+    const form = currentForm();
+    kit.extractFields(form);
+    restorePanel();
+    const report = await quietly(() => kit.applyAll(form, plan.values,
+      { overwrite: settings.overwrite }));
+    const files = await attachDocuments(form, plan.files, settings);
+    kit.markForUser(form, plan.escalations);
+    const names = new Set(report.filter((r) => r.result === 'filled').map((r) => r.name));
+    filled = filled || { values: [], files: [], escalations: [], settings };
+    filled.values.push(...plan.values.filter((v) => names.has(v.name)));
+    filled.files.push(...files.map((f) => f.cached));
+    filled.escalations.push(...plan.escalations);
+    return { plan, report, files,
+      general: plan.values.filter((v) => v.source === 'general_answer' && names.has(v.name)) };
+  }
+
+  const EDITABLE = new Set(['text', 'email', 'tel', 'url', 'number', 'date', 'textarea', 'select',
+    'radio', 'checkbox']);
+
+  /** What is left for the user, and whether each question can be answered in the panel. */
+  function leftForUser(passes, fields) {
+    const list = [];
+    for (const { plan, report } of passes) {
+      for (const e of plan.escalations) if (e.required || e.sensitive) list.push({ ...e });
+      for (const r of report) {
+        if (r.result === 'no_option') {
+          list.push({ name: r.name, label: r.label, required: true,
+            sensitive: !!(plan.values.find((v) => v.name === r.name) || {}).sensitive,
+            reason: 'Your saved answer is not one of the choices' });
+        } else if (r.result === 'failed') {
+          list.push({ name: r.name, label: r.label, required: true, always_ask: true,
+            reason: 'The page did not accept the answer; set it yourself' });
+        }
+      }
+    }
+    const order = new Map(fields.map((f, i) => [f.name, i]));
+    list.sort((a, b) => order.get(a.name) - order.get(b.name));
+    return list.map((n) => {
+      const field = fields.find((f) => f.name === n.name);
+      const choice = field && ['select', 'radio'].includes(field.kind);
+      return { ...n, field, editable: !!field && !n.always_ask && EDITABLE.has(field.kind) &&
+        clean(field.label).length >= 3 && (!choice || field.options.length > 0) };
+    });
+  }
+
+  const clean = (s) => String(s || '').trim();
+
   async function run(trigger) {
     if (running) return;
     running = true;
@@ -154,69 +390,46 @@
       const settings = status.settings;
       stopGuard();
       p.progress('Waiting for the page to finish loading');
-      await kit.waitForSettle(document, { ignore: isPanelRecord });
+      // A later step appears on a page that has already loaded, so a short pause is enough.
+      await kit.waitForSettle(document, { ignore: isPanelRecord,
+        quietMs: state.jobId ? 500 : 1200 });
       restorePanel();
       state.form = null;
       currentForm();
-
-      if (!state.jobId) {
-        const page = kit.readJob(document, location.href);
-        const earlier = await earlierStep(page);
-        if (earlier) {
-          // A later step of an application this tab started: same job, same documents.
-          Object.assign(state, { jobId: earlier.jobId, resumeId: earlier.resumeId,
-            letterId: earlier.letterId, title: earlier.title });
-        } else {
-          p.progress('Reading the job');
-          const job = await send('resolveJob', { page });
-          Object.assign(state, { jobId: job.job_id, title: job.title, resumeId: null,
-            letterId: null });
-          if (settings.tailor) {
-            p.progress(`Preparing your resume and cover letter for ${job.title}`);
-            const docs = await send('materials', { jobId: job.job_id, options: {
-              useLlm: settings.useLlm, trigger } });
-            state.resumeId = docs.resume ? docs.resume.id : null;
-            state.letterId = docs.cover_letter ? docs.cover_letter.id : null;
-          }
-        }
-        send('tabJobSet', { job: { origin: location.origin, ref: kit.jobRefOf(location.href),
-          jobId: state.jobId, resumeId: state.resumeId, letterId: state.letterId,
-          title: state.title, at: Date.now() } }).catch(() => {});
-      }
-      const job = { job_id: state.jobId, title: state.title };
+      if (!state.jobId) await startJob(p);
+      // Documents that exist already are reused, so asking again on a later step is cheap.
+      if (settings.tailor && !state.resumeId && !state.docs) startDocuments(settings, trigger);
+      loadMatch(trigger);
 
       p.progress('Filling the form');
-      let form = currentForm();
-      const fields = await kit.readComboOptions(kit.extractFields(form), form);
+      const form = currentForm();
+      const fields = await quietly(() => kit.readComboOptions(kit.extractFields(form), form));
       planned = new Set(fields.map((f) => f.name));
-      const plan = await send('fillPlan', { body: {
-        job_id: job.job_id, page_url: location.href, fields, trigger,
-        resume_version_id: state.resumeId, cover_letter_id: state.letterId,
-        allow_drafts: settings.allowDrafts, general_answers: settings.generalAnswers,
-      } });
-      // The page may have re-rendered while the plan was being made.
-      if (!form.isConnected) { form = currentForm(); kit.extractFields(form); }
-      restorePanel();
-      const report = await quietly(() => kit.applyAll(form, plan.values,
-        { overwrite: settings.overwrite }));
-      const files = await attachDocuments(form, plan.files, settings);
-      kit.markForUser(form, plan.escalations);
-      const needs = plan.escalations.filter((e) => e.required || e.sensitive)
-        .concat(report.filter((r) => r.result === 'no_option' || r.result === 'failed')
-          .map((r) => ({ name: r.name, label: r.label, required: true,
-            reason: r.result === 'failed' ? 'The page did not accept the answer; set it yourself'
-              : 'Your saved answer is not one of the choices' })));
-      const notes = [...plan.notes];
+      // Everything but the documents goes in now; tailoring them can take a while.
+      const passes = [await fillFields(fields, settings, trigger, !!state.docs)];
+      watchSubmit(currentForm(), settings);
+      const waiting = new Set(passes[0].plan.waiting || []);
+      if (waiting.size) {
+        const n = passes[0].report.filter((r) => r.result === 'filled').length;
+        p.progress(`Filled ${n} field${n === 1 ? '' : 's'}. Preparing your resume and cover letter ` +
+          `for ${state.title}`);
+        await state.docs;
+        await restoreLost();
+        passes.push(await fillFields(fields.filter((f) => waiting.has(f.name)), settings, trigger,
+          false));
+        watchSubmit(currentForm(), settings);
+      }
+
+      const all = (key) => passes.flatMap((x) => x[key]);
+      needsShown = leftForUser(passes, fields);
+      const notes = [...new Set(passes.flatMap((x) => x.plan.notes))]
+        .filter((n) => !/^Answered \d+ common question/.test(n));
+      const general = all('general');
+      if (general.length) notes.push('Read the general answers above before you submit.');
+      if (state.docsError) notes.push(`Your documents could not all be prepared. ${state.docsError}`);
       if (kit.hasCaptcha(document)) notes.push('This page has a CAPTCHA. Complete it yourself.');
-      watchSubmit(form, settings);
-      const filledNames = new Set(report.filter((r) => r.result === 'filled').map((r) => r.name));
-      const general = plan.values.filter((v) => v.source === 'general_answer' &&
-        filledNames.has(v.name));
-      p.result({ report, files, needs, notes, general, jobId: job.job_id });
-      filled = {
-        values: plan.values.filter((v) => filledNames.has(v.name)),
-        files: files.map((f) => f.cached), escalations: plan.escalations, settings,
-      };
+      p.result({ report: all('report'), files: all('files'), needs: needsShown, notes, general,
+        jobId: state.jobId });
       startGuard();
     } catch (err) {
       if (err.code === 'not_found' || err.status === 404) {
@@ -291,28 +504,34 @@
     if (Date.now() > guardUntil || state.recorded) { stopGuard(); return; }
     guardBusy = true;
     try {
-      restorePanel();
-      const form = currentForm();
-      kit.extractFields(form); // tags fields the page just rendered
-      const lost = kit.clearedValues(form, filled.values, touched);
-      const lostFiles = filled.files.filter((f) => !touched.has(f.name) &&
-        kit.fileCleared(form, f.name));
-      if (!lost.length && !lostFiles.length) return;
-      const report = await quietly(async () => {
-        const r = await kit.applyAll(form, lost, { overwrite: false });
-        for (const f of lostFiles) kit.attachFile(form, f.name, { ...f, overwrite: false });
-        return r;
-      });
-      kit.markForUser(form, filled.escalations);
-      watchSubmit(form, filled.settings);
-      const back = report.filter((r) => r.result === 'filled').length + lostFiles.length;
+      const back = await restoreLost();
       if (back && panel) panel.restored(back);
-      guardUntil = Math.max(guardUntil, Date.now() + 30000);
+      if (back) guardUntil = Math.max(guardUntil, Date.now() + 30000);
     } catch (err) {
       console.warn('Job-Hunter: could not restore answers', err);
     } finally {
       guardBusy = false;
     }
+  }
+
+  /** Put back answers and documents the page has cleared. Returns how many. */
+  async function restoreLost() {
+    restorePanel();
+    if (!filled) return 0;
+    const form = currentForm();
+    kit.extractFields(form); // tags fields the page just rendered
+    const lost = kit.clearedValues(form, filled.values, touched);
+    const lostFiles = filled.files.filter((f) => !touched.has(f.name) &&
+      kit.fileCleared(form, f.name));
+    if (!lost.length && !lostFiles.length) return 0;
+    const report = await quietly(async () => {
+      const r = await kit.applyAll(form, lost, { overwrite: false });
+      for (const f of lostFiles) kit.attachFile(form, f.name, { ...f, overwrite: false });
+      return r;
+    });
+    kit.markForUser(form, filled.escalations);
+    watchSubmit(form, filled.settings);
+    return report.filter((x) => x.result === 'filled').length + lostFiles.length;
   }
 
   // Cheap test run on every page change, before the real look: a page with fewer than two
@@ -326,7 +545,7 @@
   async function maybeStart() {
     restorePanel();
     if (running) return;
-    if (!worthALook()) return;
+    if (!worthALook()) { offerMatch(); return; }
     // Same address: a fill already happened here. New fields (the next step of a form that
     // stays on one address, or a follow-up question) get filled on their own.
     const replaced = state.form && !state.form.isConnected && !guardTimer;
@@ -339,12 +558,13 @@
       } catch { continuing = false; }
     }
     const form = kit.findApplicationForm(document, { continuing: continuing || !!state.jobId });
-    if (!form) return;
+    if (!form) { offerMatch(); return; }
     const sameApplication = state.jobId && lastUrl && !state.recorded &&
       new URL(lastUrl).origin === location.origin && !differentJob(lastUrl);
     lastUrl = location.href;
     if (!sameApplication) {
-      state = { jobId: null, resumeId: null, letterId: null, form, recorded: false, title: null };
+      state = newState(form);
+      if (panel) panel.matchEl.replaceChildren();
     } else {
       state.form = form; // the next step of the same application, on a new address
     }
@@ -356,6 +576,27 @@
     autoOn = !!status.settings.autoFill && status.paused !== true;
     if (autoOn) run('auto');
     else ensurePanel().offer(status.paused ? 'Automation is paused.' : 'This looks like a job application.');
+  }
+
+  // Job sites whose terms rule out browser extensions reading their pages. The toolbar button
+  // still works anywhere, because that is the user acting on one page.
+  const NO_OFFER = /(^|\.)(linkedin|indeed|ziprecruiter|glassdoor)\.[a-z.]+$/i;
+  let offeredUrl = null;
+
+  /** On a job posting with no form, offer to check the match. Sends nothing until clicked. */
+  async function offerMatch() {
+    if (window !== window.top || location.href === offeredUrl || state.jobId) return;
+    if (NO_OFFER.test(location.hostname) || !kit.jsonLdJob(document)) return;
+    if (offeredUrl && panel) panel.close(); // it was about the posting before this one
+    offeredUrl = location.href;
+    let status;
+    try { status = await send('status'); } catch { return; }
+    if (!status.signedIn || !status.settings.matchOnJobPages || running || state.jobId) return;
+    if (status.settings.dashboardUrl && location.href.startsWith(status.settings.dashboardUrl)) return;
+    viewed = null;
+    const p = ensurePanel();
+    p.matchEl.replaceChildren();
+    p.offerMatch();
   }
 
   /** Whether this address names another job than the earlier one (by id, or by title). */
@@ -386,6 +627,10 @@
       }
       lastUrl = location.href;
       run(msg.trigger || 'manual');
+      sendResponse({ ok: true });
+    }
+    if (msg && msg.type === 'jh:match' && window === window.top) {
+      checkMatch();
       sendResponse({ ok: true });
     }
     return false;

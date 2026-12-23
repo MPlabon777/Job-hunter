@@ -12,6 +12,7 @@ button { border: 1px solid #d1d5db; background: #fff; border-radius: 8px; paddin
   cursor: pointer; font: inherit; }
 button.primary { background: #2563eb; border-color: #2563eb; color: #fff; width: 100%;
   margin-top: 10px; }
+button.wide { width: 100%; margin-top: 6px; }
 fieldset { border: 1px solid #e5e7eb; border-radius: 10px; margin: 12px 0 0; padding: 6px 10px 10px; }
 legend { color: #6b7280; font-size: 12px; }
 .row { display: flex; gap: 8px; margin-top: 10px; }

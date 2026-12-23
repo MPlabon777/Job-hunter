@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, EmailStr, Field, HttpUrl
 
 from app.automation.fields import FieldKind
-from app.db.enums import ApplicationStatus, DocumentStatus
+from app.db.enums import ApplicationStatus, DocumentStatus, MatchCategory
 
 # "auto" means the extension acted on its own when a page loaded; "manual" means the user
 # clicked a button. Auto actions stop while the user's automation is paused.
@@ -101,6 +101,9 @@ class FillPlanIn(BaseModel):
     # Answer common questions with no saved answer ("why us", salary, start date, voluntary
     # demographics) with general answers built from verified facts. See general_answers.py.
     general_answers: bool = True
+    # The tailored documents are still being made: leave the fields that need them out of the
+    # plan and name them in `waiting`, so the rest of the form can be filled meanwhile.
+    documents_pending: bool = False
     trigger: Trigger = "manual"
 
 
@@ -126,6 +129,8 @@ class FillEscalation(BaseModel):
     reason: str
     required: bool
     sensitive: bool = False
+    # Job-Hunter never answers this one, even from a saved answer.
+    always_ask: bool = False
 
 
 class FillPlanOut(BaseModel):
@@ -133,6 +138,7 @@ class FillPlanOut(BaseModel):
     files: list[FillFile]
     escalations: list[FillEscalation]
     skipped_optional: list[str]
+    waiting: list[str] = Field(default_factory=list)  # field names that need the documents
     complete: bool  # every required field has a value or a file
     already_applied: bool
     submitted_at: datetime | None = None
@@ -150,3 +156,55 @@ class MarkAppliedOut(BaseModel):
     application_id: uuid.UUID
     status: ApplicationStatus
     submitted_at: datetime | None
+
+
+class MatchIn(BaseModel):
+    refresh: bool = False  # score again, e.g. after the profile changed
+    trigger: Trigger = "manual"
+
+
+class MatchOut(BaseModel):
+    job_id: uuid.UUID
+    score: int | None
+    category: MatchCategory
+    matched: list[str]  # skills the posting asks for that the profile shows
+    missing: list[str]  # skills it asks for that the profile does not show
+    disqualifiers: list[str]  # the user's own hard rules this job breaks
+    warnings: list[str]  # signs of a stale or suspicious posting
+    saved: bool
+
+
+class AddSkillIn(BaseModel):
+    skill: str = Field(min_length=1, max_length=100)
+
+
+class PanelAnswer(BaseModel):
+    """An answer the user gave in the panel to a question on the page."""
+
+    question: str = Field(min_length=3, max_length=1000)
+    kind: FieldKind
+    options: list[str] = Field(default_factory=list, max_length=500)
+    answer: str = Field(min_length=1, max_length=4000)
+
+
+class PanelAnswersIn(BaseModel):
+    job_id: uuid.UUID | None = None
+    answers: list[PanelAnswer] = Field(min_length=1, max_length=50)
+
+
+class SavedPanelAnswer(BaseModel):
+    question: str
+    key: str
+    # The general question this now answers on every form, or None when it was saved for this
+    # exact question only.
+    covers: str | None
+
+
+class DraftIn(BaseModel):
+    question: str = Field(min_length=3, max_length=2000)
+    max_length: int | None = Field(default=None, ge=1)
+
+
+class DraftOut(BaseModel):
+    text: str | None
+    reason: str | None = None

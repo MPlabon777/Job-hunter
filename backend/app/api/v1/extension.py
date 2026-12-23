@@ -10,12 +10,17 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Request, status
 
+from app.answers.catalog import BY_KEY
 from app.api.deps import CurrentUser, LLMDep, SessionDep, StorageDep, client_ip
+from app.automation.fields import FormField
 from app.core.errors import AuthError
 from app.core.ratelimit import TooManyAttempts, get_login_limiter
 from app.db.enums import ApplicationStatus
 from app.db.session import set_session_user
 from app.schemas.extension import (
+    AddSkillIn,
+    DraftIn,
+    DraftOut,
     ExtensionLogin,
     ExtensionRefresh,
     ExtensionTokens,
@@ -23,14 +28,19 @@ from app.schemas.extension import (
     FillPlanOut,
     MarkAppliedIn,
     MarkAppliedOut,
+    MatchIn,
+    MatchOut,
     MaterialsIn,
     MaterialsOut,
     PageJob,
+    PanelAnswersIn,
     ResolvedJob,
+    SavedPanelAnswer,
 )
-from app.services import audit
+from app.services import answer_profile, audit
 from app.services import auth as auth_service
 from app.services import extension as ext
+from app.services import extension_assist as assist
 
 router = APIRouter(prefix="/extension", tags=["browser extension"])
 
@@ -123,6 +133,61 @@ async def fill_plan(body: FillPlanIn, user: CurrentUser, session: SessionDep) ->
                                 "files": len(out.files), "escalated": len(out.escalations)})
     await session.commit()
     return out
+
+
+@router.post("/jobs/{job_id}/match", response_model=MatchOut)
+async def match(job_id: uuid.UUID, body: MatchIn, user: CurrentUser, session: SessionDep,
+                llm: LLMDep) -> MatchOut:
+    """How well this job fits the user, and which of its skills the profile does not show."""
+    await ext.ensure_allowed(session, user.id, body.trigger)
+    out = await assist.match(session, user.id, job_id, llm, refresh=body.refresh)
+    await session.commit()
+    return out
+
+
+@router.post("/jobs/{job_id}/skills", response_model=MatchOut)
+async def add_skill(job_id: uuid.UUID, body: AddSkillIn, user: CurrentUser, session: SessionDep,
+                    llm: LLMDep) -> MatchOut:
+    """The user confirmed they have a skill this job asks for: add it to their verified facts
+    and score the job again."""
+    await assist.add_skill(session, user.id, job_id, body.skill)
+    out = await assist.match(session, user.id, job_id, llm, refresh=True)
+    await audit.record(session, action="fact.create", user_id=user.id, target_type="job",
+                       target_id=job_id, details={"kind": "skill", "skill": body.skill,
+                                                  "via": ext.SOURCE_KIND})
+    await session.commit()
+    return out
+
+
+@router.post("/jobs/{job_id}/save", status_code=status.HTTP_204_NO_CONTENT)
+async def save_job(job_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> None:
+    """Shortlist the job, to apply later."""
+    await assist.save_job(session, user.id, job_id)
+    await session.commit()
+
+
+@router.post("/answers", response_model=list[SavedPanelAnswer])
+async def save_answers(body: PanelAnswersIn, user: CurrentUser,
+                       session: SessionDep) -> list[SavedPanelAnswer]:
+    """Save the answers the user gave in the panel, so no form asks them again."""
+    company = await assist.company_of(session, body.job_id)
+    out: list[SavedPanelAnswer] = []
+    for a in body.answers:
+        key = await answer_profile.answer_on_page(
+            session, user.id, FormField(name="q", label=a.question, kind=a.kind,
+                                        options=a.options), a.answer, company)
+        spec = BY_KEY.get(key)
+        out.append(SavedPanelAnswer(question=a.question, key=key,
+                                    covers=spec.prompt if spec else None))
+    await session.commit()
+    return out
+
+
+@router.post("/draft-answer", response_model=DraftOut)
+async def draft_answer(body: DraftIn, user: CurrentUser, session: SessionDep) -> DraftOut:
+    """A starting point for an open question, quoted from the user's verified resume."""
+    draft = await assist.draft_answer(session, user.id, body.question, body.max_length)
+    return DraftOut(text=draft.text, reason=draft.reason)
 
 
 @router.post("/jobs/{job_id}/applied", response_model=MarkAppliedOut)

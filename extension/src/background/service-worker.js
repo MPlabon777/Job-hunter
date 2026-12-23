@@ -14,13 +14,13 @@ const client = new JHApi.Client({ fetch: (...args) => fetch(...args), storage })
 
 const CONTENT_FILES = ['src/content/formkit.js', 'src/content/panel.js', 'src/content/content.js'];
 
-async function runOnActiveTab() {
+async function messageActiveTab(message) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab || !tab.id || !/^https?:/.test(tab.url || '')) {
     throw new JHApi.ApiError(400, 'bad_tab', 'Open a job application page first');
   }
   await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: CONTENT_FILES });
-  await chrome.tabs.sendMessage(tab.id, { type: 'jh:run', trigger: 'manual' });
+  await chrome.tabs.sendMessage(tab.id, message);
   return { tabId: tab.id };
 }
 
@@ -46,7 +46,13 @@ const handlers = {
   answers: () => client.answers(),
   saveAnswer: (m) => client.saveAnswer(m.answer),
   markApplied: (m) => client.markApplied(m.jobId, m.body || {}),
-  runOnActiveTab: () => runOnActiveTab(),
+  match: (m) => client.match(m.jobId, m.options || {}),
+  addSkill: (m) => client.addSkill(m.jobId, m.skill),
+  saveJob: (m) => client.saveJob(m.jobId),
+  savePanelAnswers: (m) => client.savePanelAnswers(m.jobId, m.answers),
+  draftAnswer: (m) => client.draftAnswer(m.question, m.maxLength),
+  runOnActiveTab: () => messageActiveTab({ type: 'jh:run', trigger: 'manual' }),
+  matchOnActiveTab: () => messageActiveTab({ type: 'jh:match' }),
   // The application a tab is part-way through, so the next page of a multi-page form fills
   // for the same job with the same documents. Kept for the browser session only.
   tabJob: async (_m, sender) => {

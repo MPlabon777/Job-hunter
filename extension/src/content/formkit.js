@@ -438,7 +438,8 @@
   // field's country list). The opened dropdown's options are the ones that appear after.
   const optionsBefore = new WeakMap();
 
-  function comboOptions(el) {
+  /** Options that are surely this dropdown's: the list it names, or ones that just appeared. */
+  function ownOptions(el) {
     const doc = el.ownerDocument;
     const ids = `${el.getAttribute('aria-controls') || ''} ${el.getAttribute('aria-owns') || ''}`
       .trim().split(/\s+/).filter(Boolean);
@@ -454,6 +455,13 @@
       const fresh = [...doc.querySelectorAll('[role="option"]')].filter((o) => !before.has(o));
       if (fresh.length) return fresh;
     }
+    return [];
+  }
+
+  function comboOptions(el) {
+    const own = ownOptions(el);
+    if (own.length) return own;
+    const doc = el.ownerDocument;
     const box = comboBox(el);
     const local = box ? [...box.querySelectorAll('[role="option"], [class*="__option"]')]
       .filter((o) => isVisible(o)) : [];
@@ -474,15 +482,25 @@
     el.dispatchEvent(new view.MouseEvent(type, { bubbles: true, cancelable: true, button: 0 }));
   }
 
+  /** Wait until check() is truthy, for at most ms. Returns its last value. */
+  async function until(check, ms) {
+    const end = Date.now() + ms;
+    let v = check();
+    while (!v && Date.now() < end) { await sleep(10); v = check(); }
+    return v;
+  }
+
   async function openCombo(el) {
     optionsBefore.set(el, new Set(el.ownerDocument.querySelectorAll('[role="option"]')));
     el.focus();
     key(el, 'ArrowDown');
-    await sleep(60);
+    // Only options that are surely this dropdown's end the wait early; the looser guesses in
+    // comboOptions could pick up another list before this one has opened.
+    await until(() => ownOptions(el).length, 60);
     if (comboOptions(el).length) return comboOptions(el);
     const control = el.closest('[class*="control"]') || comboBox(el);
     if (control) mouse(control, 'mousedown');
-    await sleep(120);
+    await until(() => ownOptions(el).length, 120);
     return comboOptions(el);
   }
 
@@ -535,13 +553,15 @@
     if (!option) {
       // Search-as-you-type dropdowns (cities, schools) list matches only after typing.
       setNativeValue(el, value);
-      await sleep(400);
+      await until(() => pick(ownOptions(el), value, true), 400);
+      // A lookup over the network can take longer to show anything at all.
+      if (!comboOptions(el).length) await until(() => ownOptions(el).length, 1200);
       option = pick(comboOptions(el), value, strict);
     }
     if (!option) { await closeCombo(el); return 'no_option'; }
     mouse(option, 'mousedown');
     option.click();
-    await sleep(60);
+    await until(() => norm(comboSelected(el)) === norm(option.textContent), 250);
     const chosen = comboSelected(el);
     if (!chosen && el.getAttribute('aria-expanded') === 'true') await closeCombo(el);
     el.blur();
@@ -696,6 +716,20 @@
     return out;
   }
 
+  /** What the user has answered in this field, in the words the form shows ('' if nothing). */
+  function answerOf(root, key) {
+    const els = find(root, key);
+    if (!els.length) return '';
+    const el = els[0];
+    if (isCombobox(el)) return comboSelected(el);
+    const kind = kindOf(el);
+    if (kind === 'radio') { const r = els.find((x) => x.checked); return r ? radioLabel(r) : ''; }
+    if (kind === 'checkbox') return el.checked ? 'Yes' : '';
+    if (kind === 'select') return el.value ? clean(el.selectedOptions[0].textContent) : '';
+    if (kind === 'file' || kind === 'password' || kind === 'hidden') return '';
+    return String(el.value || '').trim();
+  }
+
   /** Whether a file input that was given a document has lost it. */
   function fileCleared(root, key) {
     const el = find(root, key)[0];
@@ -746,6 +780,6 @@
   return {
     KEY_ATTR, extractFields, findApplicationForm, isJobPage, jobRefOf, hasCaptcha, readJob, companyFromUrl,
     applyValues, applyAll, readComboOptions, isCombobox, attachFile, markForUser, labelFor,
-    waitForSettle, clearedValues, fileCleared,
+    waitForSettle, clearedValues, fileCleared, jsonLdJob, answerOf,
   };
 });

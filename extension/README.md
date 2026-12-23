@@ -13,6 +13,8 @@ click the employer's submit button yourself.
 3. Reuses this job's tailored resume and cover letter, or asks Job-Hunter to generate them.
    They are built from your **verified** facts only, by the same agents and truthfulness checks
    as the dashboard. New documents are drafts until you approve them in the dashboard.
+   This happens beside the filling: everything else on the form is filled at once, and the
+   documents are attached when they are ready.
 4. Fills each field from your profile or from an answer you saved and confirmed. Attaches the
    documents to the upload fields.
 5. Answers common questions you have no saved answer for (setting, on by default):
@@ -26,12 +28,40 @@ click the employer's submit button yourself.
 6. Leaves everything else to you and outlines it in orange: questions it has no answer for
    (relocation, specific experience questions...), other sensitive questions, and CAPTCHAs. Passwords and hidden fields are never
    touched, and nothing you already typed is overwritten.
+   You can answer those questions in the panel (see below), once for every later form.
 7. Warns you if Job-Hunter already has this job as applied.
 8. When you submit the form, records the application as applied (you can turn this off and use
    the **I submitted this** button instead).
 
 Automatic filling stops while automation is paused in the dashboard. The **Fill this page now**
 button in the toolbar popup still works, because you clicked it.
+
+## The panel
+
+**Match card.** The job's match score (the same one the dashboard shows), the skills from the
+posting your profile shows, and the missing keywords. Click a missing keyword you do have and
+confirm it: it is added to your verified skills, the score is updated, and **Update my resume**
+makes a new version and attaches it. Nothing is added without that confirmation. A few
+keywords the scoring does not know (Kafka, Azure, TestRail...) are listed too; they do not
+change the score.
+
+**On job postings.** A page that describes a job (schema.org `JobPosting` data) but has no form
+gets a **Check my match** button. Nothing is read or sent before you click it. The button is not
+offered on LinkedIn, Indeed, ZipRecruiter or Glassdoor, whose terms restrict extensions that
+read their pages. The toolbar popup has the same button for any other page.
+
+**Questions left for you.** Answer them in the panel, or on the page as usual (the panel picks
+up what you typed), then click **Fill and remember**:
+
+- The first answer to a common question (sponsorship, relocation...) goes in your answer
+  profile and covers every wording of it. Any other question is remembered by its exact
+  wording, at every employer.
+- A yes/no question that may be worded the other way round ("Can you work *without*
+  sponsorship?") is only ever remembered for that exact wording.
+- **Start from my resume** drafts a long answer from the verified resume lines that fit the
+  question, quoted as they are, for you to edit. It says so when nothing fits.
+- Questions only you may answer (such as "is a bot filling this in?"), files and passwords have
+  no box in the panel.
 
 ## Install (developer mode)
 
@@ -56,6 +86,7 @@ there.
 | Prepare a tailored resume and cover letter for each job | on | Off: only documents that already exist for the job are attached |
 | Attach tailored documents before I approve them | on | Off: only documents you approved in the dashboard are attached |
 | Answer common questions generally | on | Off: those questions are left for you |
+| Offer to check my match on job postings | on | Off: use the popup's button |
 | Let AI rephrase documents | on | Off: deterministic documents, no LLM call |
 | Record the application when I submit the form | on | |
 | Replace answers already in the form | off | |
@@ -119,7 +150,7 @@ them in order separated by `|`, for example `South Asian | Asian`.
 cd extension
 npm ci
 npm run check   # syntax check of every script
-npm test        # unit tests (jsdom): form reading, filling, API client
+npm test        # unit tests (jsdom): form reading, filling, the panel, API client
 ```
 
 End-to-end test in a real Chromium against a running API (:8000) and mock ATS (:8100):

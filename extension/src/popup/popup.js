@@ -100,6 +100,10 @@
     say('Filling…');
     try { await send('runOnActiveTab'); window.close(); } catch (err) { say(err.message, true); }
   });
+  $('match-now').addEventListener('click', async () => {
+    say('Checking…');
+    try { await send('matchOnActiveTab'); window.close(); } catch (err) { say(err.message, true); }
+  });
   $('open-dashboard').addEventListener('click', () => send('openDashboard', {}));
   $('logout').addEventListener('click', async () => {
     await send('logout');
