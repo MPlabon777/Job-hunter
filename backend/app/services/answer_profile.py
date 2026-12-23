@@ -23,7 +23,9 @@ from app.answers.context import mapping_context
 from app.automation.fields import FormField
 from app.automation.mapping import (
     SENSITIVE,
+    TURNED,
     canonical_key,
+    is_sensitive,
     learned_key,
     map_fields,
     normalize_question,
@@ -227,6 +229,53 @@ async def inbox(session: AsyncSession, user_id: uuid.UUID) -> list[InboxQuestion
     return list(grouped.values())
 
 
+async def remember(session: AsyncSession, user_id: uuid.UUID, question: str, answer: str, *,
+                   company: str | None, spec_key: str | None, sensitive: bool) -> str:
+    """Save an answer for good and return its key.
+
+    The first answer to a profile question goes in the profile and covers every wording of
+    it. Otherwise it is saved for this exact question (at any employer): when the profile
+    already has an answer that did not fit, when the profile has no such question, and when a
+    yes/no question may be worded the other way round."""
+    spec = BY_KEY.get(spec_key or "")
+    if spec is not None and spec.input == "yes_no":
+        said = re.match(r"(yes|no)\b", answer, re.I)
+        if said is None or TURNED.search(question):
+            spec = None
+    if spec is not None:
+        taken = await session.scalar(select(UserVerifiedAnswer.id).where(
+            UserVerifiedAnswer.user_id == user_id, UserVerifiedAnswer.question_key == spec.key))
+        if taken is None:
+            await _upsert(session, user_id, spec.key, spec.prompt, answer, sensitive)
+            return spec.key
+    wording = normalize_question(question, company)
+    key = learned_key(wording)
+    await _upsert(session, user_id, key, wording, answer, sensitive)
+    return key
+
+
+async def answer_on_page(session: AsyncSession, user_id: uuid.UUID, field: FormField,
+                         answer: str, company: str | None) -> str:
+    """Save an answer the user gave in the extension's panel; return the key."""
+    answer = answer.strip()
+    if not answer:
+        raise ValidationFailed("Write an answer")
+    if field.kind in ("file", "password", "hidden"):
+        raise ValidationFailed("That kind of field is never answered from saved answers")
+    if ALWAYS_ASK.search(field.label):
+        raise ValidationFailed("Job-Hunter never saves an answer to this question. Answer it on "
+                               "the form itself.")
+    if field.options and answer not in field.options:
+        raise ValidationFailed("Pick one of the form's options")
+    key = canonical_key(field)
+    saved = await remember(session, user_id, field.label, answer, company=company,
+                           spec_key=key, sensitive=is_sensitive(field))
+    await audit.record(session, action="answer.panel", user_id=user_id,
+                       target_type="verified_answer", target_id=saved,
+                       details={"sensitive": is_sensitive(field)})
+    return saved
+
+
 async def answer_question(session: AsyncSession, user_id: uuid.UUID, question_id: str,
                           answer: str) -> str:
     """Save the answer to an inbox question for good; return the key it was saved under."""
@@ -243,20 +292,8 @@ async def answer_question(session: AsyncSession, user_id: uuid.UUID, question_id
         raise ValidationFailed("Pick one of the form's options")
     company = entry.applications[0].company if entry.applications else None
     sensitive = entry.sensitive or bool(SENSITIVE.search(entry.question))
-    saved_keys = set((await session.scalars(select(UserVerifiedAnswer.question_key).where(
-        UserVerifiedAnswer.user_id == user_id))).all())
-    if entry.key and entry.key not in saved_keys:
-        # A profile question the user had not answered: the answer goes in the profile and
-        # covers every wording of it.
-        spec = BY_KEY[entry.key]
-        await _upsert(session, user_id, entry.key, spec.prompt, answer, sensitive)
-        key = entry.key
-    else:
-        # This exact question (any employer): the profile answer did not fit its options, or
-        # it is a question the profile does not cover.
-        question = normalize_question(entry.question, company)
-        key = learned_key(question)
-        await _upsert(session, user_id, key, question, answer, sensitive)
+    key = await remember(session, user_id, entry.question, answer, company=company,
+                         spec_key=entry.key, sensitive=sensitive)
     await audit.record(session, action="answer.inbox", user_id=user_id,
                        target_type="verified_answer", target_id=key,
                        details={"sensitive": sensitive,

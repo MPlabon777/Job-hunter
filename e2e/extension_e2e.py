@@ -12,6 +12,8 @@ own popup, opens an application form, and checks that the extension:
     answers the user saved in the popup;
   - leaves a question it has no answer for to the user;
   - does not submit anything by itself;
+  - shows how well a posting fits, only when asked, and saves the job;
+  - fills in and remembers answers given in the panel, so the next form needs nothing;
 and that after the user answers and clicks submit, the employer receives the documents and
 Job-Hunter records the application as applied.
 """
@@ -173,7 +175,7 @@ def run(shots: Path | None) -> None:
         assert httpx.get(f"{ATS}/api/submissions").json() == []
 
         # The user answers the remaining question and submits.
-        page.get_by_label("No").last.check()
+        page.locator("input[name=q_sponsorship][value=No]").check()
         page.locator("#submit_app").click()
         expect(page.get_by_text("Thank you for applying!")).to_be_visible()
         shot(page, shots, "02-submitted-by-user")
@@ -220,7 +222,7 @@ def run(shots: Path | None) -> None:
         assert values["eeo_race"] == "South Asian", values
         expect(remix.locator(".select__single-value")).to_have_count(4)
         expect(remix.locator(".select__menu")).to_have_count(0)
-        remix.get_by_label("No").last.check()
+        remix.locator("input[name=q_sponsorship][value=No]").check()
         remix.locator("#submit_app").click()
         expect(remix.get_by_text("Thank you for applying!")).to_be_visible()
         sub = httpx.get(f"{ATS}/api/submissions").json()[-1]
@@ -244,7 +246,7 @@ def run(shots: Path | None) -> None:
             n => document.querySelector(`[name=${n}]`).files.length)""")
         assert n_files == [1, 1], n_files
         shot(hyd, shots, "07-restored-after-hydration")
-        hyd.get_by_label("No").last.check()
+        hyd.locator("input[name=q_sponsorship][value=No]").check()
         hyd.locator("#submit_app").click()
         expect(hyd.get_by_text("Thank you for applying!")).to_be_visible()
         sub = httpx.get(f"{ATS}/api/submissions").json()[-1]
@@ -300,6 +302,57 @@ def run(shots: Path | None) -> None:
         assert len(mine) == 1 and mine[0]["job_title"] == "Senior SDET", mine
         assert mine[0]["status"] == "applied", mine
 
+        # A job posting without a form: nothing is sent until the user asks for their match.
+        def jobs() -> list:
+            return httpx.get(f"{API}/api/v1/jobs?limit=200", headers=headers).json()
+
+        n_jobs = len(jobs())
+        ref = f"fit-{int(time.time())}"
+        post = ctx.new_page()
+        post.goto(f"{ATS}/globex/postings/{ref}")
+        mpanel = post.locator("#job-hunter-panel")
+        expect(mpanel.get_by_role("button", name="Check my match")).to_be_visible()
+        assert len(jobs()) == n_jobs
+        mpanel.get_by_role("button", name="Check my match").click()
+        expect(mpanel.get_by_text(re.compile(r"^\d+%$"))).to_be_visible()
+        expect(mpanel.get_by_role("button", name="+ Kafka")).to_be_visible()
+        shot(post, shots, "11-match-card")
+        before_score = mpanel.locator(".score").inner_text()
+        mpanel.get_by_role("button", name="+ Kubernetes").click()
+        mpanel.get_by_role("button", name="Yes, I have it").click()
+        expect(mpanel.get_by_role("button", name="+ Kubernetes")).to_have_count(0)
+        assert int(mpanel.locator(".score").inner_text()[:-1]) > int(before_score[:-1])
+        mpanel.get_by_role("button", name="Save job").click()
+        expect(mpanel.get_by_text("Saved", exact=True)).to_be_visible()
+        saved = httpx.get(f"{API}/api/v1/jobs?state=shortlisted", headers=headers).json()
+        assert [j["company"] for j in saved] == ["Globex"], saved
+
+        # A questionnaire: answer what is left in the panel, once.
+        q = ctx.new_page()
+        q.goto(f"{ATS}/globex/jobs/custom-{ref}")
+        qpanel = q.locator("#job-hunter-panel")
+        expect(qpanel.get_by_text("Needs you (2)")).to_be_visible(timeout=60000)
+        shot(q, shots, "12-answer-in-panel")
+        qpanel.get_by_role("combobox", name=re.compile("sponsorship")).select_option("No")
+        # Typing on the page itself is offered for remembering too.
+        q.locator("#q_custom").fill("I replayed recorded topics against a test broker.")
+        q.locator("#q_custom").blur()
+        qpanel.get_by_role("button", name="Fill and remember (2)").click()
+        expect(qpanel.get_by_text("All questions answered")).to_be_visible()
+        expect(q.locator("input[name=q_sponsorship][value=No]")).to_be_checked()
+        shot(q, shots, "13-remembered")
+
+        # The next employer's form asks the same and needs nothing from the user.
+        q.goto(f"{ATS}/initech/jobs/custom-{ref}")
+        expect(qpanel.get_by_text("Review the page, then submit it yourself")).to_be_visible(
+            timeout=60000)
+        expect(q.locator("input[name=q_sponsorship][value=No]")).to_be_checked()
+        expect(q.locator("#q_custom")).to_have_value(
+            "I replayed recorded topics against a test broker.")
+        expect(qpanel.get_by_text("Needs you")).to_have_count(0)
+        assert q.evaluate("() => document.querySelector('#resume').files.length") == 1
+        shot(q, shots, "14-next-form-complete")
+
         # Workable markup, as on a real form: the resume drop zone's label is an icon with
         # SVG fallback text, and yes/no questions are radio groups named by aria-labelledby.
         # "Authorized ... without sponsorship?" takes both saved answers.
@@ -321,7 +374,7 @@ def run(shots: Path | None) -> None:
             "YES")
         expect(wk.locator("input[name=QA_12768169][value=false]")).to_be_checked()
         expect(wk.locator("#cover_letter")).not_to_have_value("")
-        shot(wk, shots, "11-workable")
+        shot(wk, shots, "15-workable")
         wk.locator("[data-ui=apply-button]").click()
         expect(wk.get_by_text("Thank you for applying!")).to_be_visible()
         sub = httpx.get(f"{ATS}/api/submissions").json()[-1]

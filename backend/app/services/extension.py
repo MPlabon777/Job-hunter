@@ -22,7 +22,7 @@ from app.agents.cover_letter import agent as cover_letter_agent
 from app.agents.resume import agent as resume_agent
 from app.answers.context import mapping_context
 from app.automation.fields import FormField
-from app.automation.mapping import MappingResult, map_fields
+from app.automation.mapping import MappingResult, canonical_key, map_fields
 from app.core.errors import ConflictError, NotFoundError, ValidationFailed
 from app.core.ids import uuid7
 from app.db.enums import ApplicationStatus, DocumentStatus, UserJobStateValue
@@ -46,6 +46,7 @@ from app.schemas.extension import (
     FillPlanOut,
     FillValue,
     MaterialsOut,
+    PageField,
     PageJob,
     ResolvedJob,
     Trigger,
@@ -386,9 +387,11 @@ async def fill_plan(session: AsyncSession, user_id: uuid.UUID, body: FillPlanIn)
         resume_path=f"resume:{resume.id}" if resume else None,
         cover_letter_path=f"cover_letter:{letter.id}" if letter else None,
         cover_letter_text=letter.content if letter else None)
-    fields = [FormField(**f.model_dump(exclude={"max_length"})) for f in body.fields]
-    mapping = map_fields(fields, ctx)
-    general = await _general_answers(session, user_id, body, fields, mapping) \
+    pairs = [(FormField(**f.model_dump(exclude={"max_length"})), f) for f in body.fields]
+    waiting = [f.name for f, _ in pairs if body.documents_pending and _needs_documents(f)]
+    pairs = [(f, page) for f, page in pairs if f.name not in waiting]
+    mapping = map_fields([f for f, _ in pairs], ctx)
+    general = await _general_answers(session, user_id, body, pairs, mapping) \
         if body.general_answers else []
 
     values: list[FillValue] = []
@@ -432,17 +435,28 @@ async def fill_plan(session: AsyncSession, user_id: uuid.UUID, body: FillPlanIn)
     return FillPlanOut(
         values=values, files=files,
         escalations=[FillEscalation(name=e.name, label=e.label, reason=e.reason,
-                                    required=e.required, sensitive=e.sensitive)
+                                    required=e.required, sensitive=e.sensitive,
+                                    always_ask=e.always_ask)
                      for e in escalations],
-        skipped_optional=skipped, complete=not any(e.required for e in escalations),
+        skipped_optional=skipped, waiting=waiting,
+        complete=not waiting and not any(e.required for e in escalations),
         already_applied=applied, submitted_at=app.submitted_at if app else None, notes=notes)
 
 
+def _needs_documents(f: FormField) -> bool:
+    """Fields the mapping fills from the tailored resume or cover letter."""
+    key = canonical_key(f)
+    if f.kind == "file":
+        return key in ("resume", "cover_letter")
+    return f.kind == "textarea" and (key == "cover_letter" or (key == "motivation"
+                                                               and f.required))
+
+
 async def _general_answers(session: AsyncSession, user_id: uuid.UUID, body: FillPlanIn,
-                           fields: list[FormField], mapping: MappingResult) -> list[FillValue]:
+                           pairs: list[tuple[FormField, PageField]],
+                           mapping: MappingResult) -> list[FillValue]:
     filled = {f.name for f in mapping.filled}
-    open_fields = [(f, p) for f, p in zip(fields, body.fields, strict=True)
-                   if f.name not in filled]
+    open_fields = [(f, page) for f, page in pairs if f.name not in filled]
     if not open_fields:
         return []
     profile = await load_profile(session, user_id)

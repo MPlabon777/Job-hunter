@@ -178,6 +178,11 @@ def _words(text: str) -> set[str]:
                          "that", "have", "what", "any", "company"}}
 
 
+# Wordings that may turn a yes/no question around: "authorized to work WITHOUT sponsorship?",
+# "are you UNDER 18?". A Yes to one of these is not a Yes to the usual wording.
+TURNED = re.compile(r"\b(without|not|never|unable|under|neither|nor|no)\b|n['’]t\b", re.I)
+
+
 def _find_answer(f: FormField, key: str | None, ctx: MappingContext) -> SavedAnswer | None:
     question = normalize_question(f.label, ctx.company)
     exact = learned_key(question)
@@ -193,6 +198,8 @@ def _find_answer(f: FormField, key: str | None, ctx: MappingContext) -> SavedAns
     for a in ctx.answers:
         if a.key in BY_KEY:
             continue  # answer-profile answers are matched by key only
+        if bool(TURNED.search(a.question)) != bool(TURNED.search(question)):
+            continue  # nearly the same words, but possibly the opposite question
         words = _words(a.question)
         if not words or not target:
             continue
@@ -408,6 +415,11 @@ def map_fields(fields: list[FormField], ctx: MappingContext) -> MappingResult:
 
         if AUTHORIZED_WITHOUT_SPONSORSHIP.search(f.label):
             answer, refs = authorized_without_sponsorship(ctx)
+            # The user's own answer to this exact question wins, as it does everywhere.
+            exact = learned_key(normalize_question(f.label, ctx.company))
+            own = next((x for x in ctx.answers if x.key == exact), None)
+            if own is not None:
+                answer, refs = own.answer, own.key
             if answer is None:
                 escalate("Needs both your work authorization and sponsorship answers",
                          key=None)

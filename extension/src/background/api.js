@@ -19,6 +19,7 @@
     autoFill: true, // fill application forms as soon as they are detected
     tailor: true, // generate (or reuse) a tailored resume and cover letter for each job
     allowDrafts: true, // attach tailored documents before they are approved in the dashboard
+    matchOnJobPages: true, // offer "Check my match" on job postings (nothing is sent until clicked)
     generalAnswers: true, // answer "why us", salary, start date and similar with general answers
     useLlm: true, // let the backend use the LLM for rewriting (validated against facts)
     recordOnSubmit: true, // record the application when the user submits the form
@@ -200,6 +201,33 @@
 
     fillPlan(body) {
       return this.request('/api/v1/extension/fill-plan', { method: 'POST', body });
+    }
+
+    match(jobId, { refresh = false, trigger }) {
+      return this.request(`/api/v1/extension/jobs/${encodeURIComponent(jobId)}/match`, {
+        method: 'POST', body: { refresh, trigger } });
+    }
+
+    /** Add a skill the user says they have to their verified facts; returns the new match. */
+    addSkill(jobId, skill) {
+      return this.request(`/api/v1/extension/jobs/${encodeURIComponent(jobId)}/skills`, {
+        method: 'POST', body: { skill } });
+    }
+
+    saveJob(jobId) {
+      return this.request(`/api/v1/extension/jobs/${encodeURIComponent(jobId)}/save`, {
+        method: 'POST' });
+    }
+
+    /** Save answers the user gave in the panel, so no later form asks them again. */
+    savePanelAnswers(jobId, answers) {
+      return this.request('/api/v1/extension/answers', {
+        method: 'POST', body: { job_id: jobId, answers } });
+    }
+
+    draftAnswer(question, maxLength) {
+      return this.request('/api/v1/extension/draft-answer', {
+        method: 'POST', body: { question, max_length: maxLength || null } });
     }
 
     answers() { return this.request('/api/v1/profile/answers'); }
