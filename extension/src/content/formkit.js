@@ -30,7 +30,26 @@
 
   // Required-field markers (*, ✱) are dropped so labels read like the question itself.
   const clean = (s) => (s || '').replace(/[*✱]/g, '').replace(/\s+/g, ' ').trim();
-  const textOf = (el) => clean(el ? el.textContent : '');
+  // Text a person sees: not icons (an <svg>'s fallback text such as "SVGs not supported by
+  // this browser"), scripts, or parts hidden from view or from screen readers.
+  const UNSEEN = new Set(['SVG', 'svg', 'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TITLE']);
+  function seenText(node) {
+    if (!node) return '';
+    if (node.nodeType === 3) return node.nodeValue;
+    if (node.nodeType !== 1) return '';
+    if (UNSEEN.has(node.tagName) || node.hidden || node.getAttribute('aria-hidden') === 'true') {
+      return '';
+    }
+    const view = node.ownerDocument && node.ownerDocument.defaultView;
+    if (view && view.getComputedStyle && node.style !== undefined) {
+      const st = view.getComputedStyle(node);
+      if (st.display === 'none' || st.visibility === 'hidden') return '';
+    }
+    let out = '';
+    for (const c of node.childNodes) out += seenText(c);
+    return out;
+  }
+  const textOf = (el) => clean(seenText(el));
   const norm = (s) => clean(s).toLowerCase();
 
   function kindOf(el) {
@@ -47,7 +66,7 @@
     if (el.id) {
       const l = (scope || doc).querySelector(`label[for="${cssEscape(el.id)}"]`) ||
         doc.querySelector(`label[for="${cssEscape(el.id)}"]`);
-      if (l) return textOf(l);
+      if (l && textOf(l)) return textOf(l); // an icon-only drop zone label says nothing
     }
     const labelledby = el.getAttribute('aria-labelledby');
     if (labelledby) {
@@ -114,13 +133,22 @@
       n += 1;
       const required = el.required || el.getAttribute('aria-required') === 'true';
       if (kind === 'radio') {
-        const legend = textOf(el.closest('fieldset')?.querySelector('legend')) ||
-          textOf(el.closest('[role="radiogroup"]')?.querySelector('[class*="label"], legend'));
-        const opt = textOf(el.closest('label')) || labelFor(el, scope) || el.value;
+        const legend = radioQuestion(el);
+        const opt = radioOption(el, scope);
+        const group = el.closest('fieldset, [role="radiogroup"]');
+        const groupRequired = !!group && (group.getAttribute('aria-required') === 'true' ||
+          group.hasAttribute('required'));
+        if (groupRequired && !required) el.setAttribute('aria-required', 'true');
         const prev = out.get(key);
         if (prev) { prev.options.push(opt); prev.required = prev.required || required; continue; }
         out.set(key, { name: key, label: legend || clean(el.name), kind, required,
-          options: [opt], accept: null });
+          options: [opt], accept: null, required: required || groupRequired });
+        continue;
+      }
+      if (kind === 'file') {
+        const field = { name: key, label: fileLabel(el, scope), kind, required, options: [],
+          accept: el.getAttribute('accept') };
+        out.set(key, field);
         continue;
       }
       const options = kind === 'select'
@@ -343,6 +371,13 @@
     const at = title.match(/^(.*?)\s+(?:at|@|-|–|\|)\s+([^|–-]+)$/);
     if (at && company && at[2].toLowerCase().includes(company.toLowerCase())) title = clean(at[1]);
     if (!company && at) { title = clean(at[1]); company = clean(at[2]); }
+    // "Senior QA Engineer - Skylight Frame": the tab title names the job, then the company.
+    if (!company && title) {
+      const m = clean(d.title).match(/^(.+?)\s+(?:at|@|-|–|—|\||·)\s+(.+)$/);
+      if (m && norm(m[1]) === norm(title) && !/^(careers?|jobs?|apply)$/i.test(clean(m[2]))) {
+        company = clean(m[2].split(/\s+[|–—·]\s+/)[0]);
+      }
+    }
     // A company's own career site: "Careers at Northwind" in the tab title, or its domain.
     if (!company) {
       const m = clean(d.title).match(/\b(?:careers?|jobs?|work|working)\s+(?:at|@|with)\s+([^|–\-:]+)/i) ||
@@ -399,9 +434,63 @@
       null;
   }
 
-  function radioLabel(el) {
-    return clean(el.closest('label') ? el.closest('label').textContent : '') ||
-      labelFor(el) || el.value;
+  function radioLabel(el) { return radioOption(el); }
+
+  /** The question a group of radio buttons asks: its legend, or the group's ARIA label. */
+  function radioQuestion(el) {
+    const doc = el.ownerDocument;
+    const fieldset = el.closest('fieldset');
+    const legend = textOf(fieldset && fieldset.querySelector('legend'));
+    if (legend) return legend;
+    const group = el.closest('[role="radiogroup"], fieldset');
+    if (group) {
+      const ids = (group.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+      const t = clean(ids.map((id) => textOf(doc.getElementById(id))).join(' '));
+      if (t) return t;
+      if (group.getAttribute('aria-label')) return clean(group.getAttribute('aria-label'));
+      const lab = group.querySelector('[class*="label"]:not([role="radio"])');
+      if (lab && !lab.contains(el) && textOf(lab)) return textOf(lab);
+    }
+    return '';
+  }
+
+  /** One radio button's own choice text ("Yes"), never the question. */
+  function radioOption(el, scope) {
+    const lab = el.closest('label');
+    if (lab && textOf(lab)) return textOf(lab);
+    if (el.id) {
+      const l = el.ownerDocument.querySelector(`label[for="${cssEscape(el.id)}"]`);
+      if (l && textOf(l)) return textOf(l);
+    }
+    // Workable-style options: <div role="radio"><input type="radio"><span>YES</span></div>
+    const opt = el.closest('[role="radio"]');
+    if (opt && textOf(opt)) return textOf(opt);
+    if (el.getAttribute('aria-label')) return clean(el.getAttribute('aria-label'));
+    const parent = el.parentElement;
+    if (parent && parent.querySelectorAll('input[type="radio"]').length === 1 && textOf(parent)) {
+      return textOf(parent);
+    }
+    return labelFor(el, scope) || el.value;
+  }
+
+  /**
+   * A file input's label, made recognisable: drop zones often carry only an icon, so the
+   * input's own name, id or data-ui ("resume") says what it is for. A single document upload
+   * on an application, with nothing else said about it, is the resume.
+   */
+  function fileLabel(el, scope) {
+    const label = labelFor(el, scope).slice(0, 1000);
+    if (RESUME.test(label) || /cover/i.test(label)) return label;
+    const hint = `${el.name || ''} ${el.id || ''} ${el.getAttribute('data-ui') || ''} ` +
+      `${el.getAttribute('data-testid') || ''}`.replace(/[_-]/g, ' ');
+    if (/cover/i.test(hint)) return 'Cover letter';
+    if (RESUME.test(hint)) return 'Resume';
+    const files = (scope || el.ownerDocument).querySelectorAll('input[type="file"]');
+    const docs = /pdf|doc|rtf|txt|odt/i.test(el.getAttribute('accept') || '') ||
+      !el.getAttribute('accept');
+    const other = /photo|picture|image|avatar|transcript|portfolio|certificat|sample|id\b/i;
+    if (files.length === 1 && docs && !other.test(`${label} ${hint}`)) return 'Resume';
+    return label;
   }
 
   // ---- custom dropdowns (react-select and other ARIA comboboxes) ------------------------
