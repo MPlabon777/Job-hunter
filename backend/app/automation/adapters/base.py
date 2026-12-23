@@ -87,6 +87,32 @@ CHALLENGE_FRAMES = ("iframe[src*='recaptcha'][src*='/anchor']:not([src*='size=in
 CAPTCHA_DETAIL = ("The form shows a CAPTCHA. It must be completed by you; agents never solve or "
                   "bypass CAPTCHAs.")
 LOGIN_HINT = re.compile(r"\b(sign in|log in|login)\b", re.I)
+# The site refuses this browser ("We couldn't process your request. Please access the
+# application from a different browser and try again."): some sites turn away automated
+# browsers. Nothing is sent; the job goes to the user's own Chrome, where the extension
+# fills it and the user submits. Agents never disguise the browser to get past this.
+BROWSER_REFUSED = re.compile(
+    r"\b(from|use|using|try|switch to|open (it|this) in) (a |an )?(different|another|"
+    r"other|supported) browser\b(?!s)|"
+    r"(unusual|suspicious|automated) (traffic|activity|requests|queries|browser)|"
+    r"(bot|automation|automated access) (was )?detected|"
+    r"verify (that )?you are (a )?human|are you a robot|"
+    r"request (was |has been )?(blocked|denied|rejected) for security|"
+    r"access (to this page )?(has been )?denied", re.I)
+REFUSED_DETAIL = ("The site refused Job-Hunter's automated browser (“{quote}”), so nothing was "
+                  "sent. Open the job in your own Chrome: the Job-Hunter extension fills the form "
+                  "and you press Submit.")
+
+
+def refusal_in(text: str) -> Blocker | None:
+    """A refusal message in this page text, or None."""
+    m = BROWSER_REFUSED.search(text or "")
+    if not m:
+        return None
+    start = max(0, (text.rfind(".", 0, m.start()) + 1) if "." in text[:m.start()] else 0)
+    end = text.find(".", m.end())
+    quote = " ".join(text[start:(end + 1) if end != -1 else m.end() + 60].split())[:200]
+    return Blocker(kind="browser_refused", detail=REFUSED_DETAIL.format(quote=quote))
 MIN_WIDGET_PX = 30  # anything smaller is not something a person could click
 
 
@@ -171,8 +197,20 @@ class LabelDrivenAdapter:
             return f"{got} is not a {self.name} application site"
         return None
 
+    async def detect_refusal(self, page: Page) -> Blocker | None:
+        """The site refusing this browser, on screen now."""
+        try:
+            text = await page.evaluate(DEEP_TEXT_JS)
+        except Exception:  # noqa: BLE001 - page navigating; nothing to read yet
+            return None
+        return refusal_in(str(text)[:20000])
+
     async def detect_challenge(self, page: Page) -> Blocker | None:
-        """A CAPTCHA the person must interact with, on screen now."""
+        """A CAPTCHA the person must interact with, on screen now, or the site refusing this
+        browser."""
+        refused = await self.detect_refusal(page)
+        if refused:
+            return refused
         for sel in VISIBLE_WIDGETS:
             if await page.locator(sel).count():
                 return Blocker(kind="captcha", detail=CAPTCHA_DETAIL)

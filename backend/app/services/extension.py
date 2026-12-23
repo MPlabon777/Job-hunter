@@ -52,7 +52,7 @@ from app.schemas.extension import (
     Trigger,
 )
 from app.services import applications as apps
-from app.services import general_answers
+from app.services import essay_answers, general_answers
 from app.services import jobs as job_store
 from app.services.storage import Storage
 from app.sources.base import NormalizedJob
@@ -391,8 +391,8 @@ async def fill_plan(session: AsyncSession, user_id: uuid.UUID, body: FillPlanIn)
     waiting = [f.name for f, _ in pairs if body.documents_pending and _needs_documents(f)]
     pairs = [(f, page) for f, page in pairs if f.name not in waiting]
     mapping = map_fields([f for f, _ in pairs], ctx)
-    general = await _general_answers(session, user_id, body, pairs, mapping) \
-        if body.general_answers else []
+    general, uncovered = await _general_answers(session, user_id, body, pairs, mapping) \
+        if body.general_answers else ([], {})
 
     values: list[FillValue] = []
     files: list[FillFile] = []
@@ -412,6 +412,9 @@ async def fill_plan(session: AsyncSession, user_id: uuid.UUID, body: FillPlanIn)
     answered = {g.name for g in general}
     values += general
     escalations = [e for e in mapping.escalations if e.name not in answered]
+    for e in escalations:
+        if e.name in uncovered:
+            e.reason = uncovered[e.name]
     answered_labels = {g.label for g in general}
     skipped = [label for label in mapping.skipped_optional if label not in answered_labels]
 
@@ -427,9 +430,14 @@ async def fill_plan(session: AsyncSession, user_id: uuid.UUID, body: FillPlanIn)
 
     app = await _application(session, user_id, body.job_id) if body.job_id else None
     applied = app is not None and ApplicationStatus(app.status) in APPLIED_STATES
-    if general:
-        notes.append(f"Answered {len(general)} common question{'s' if len(general) != 1 else ''}"
+    common = [g for g in general if g.source == general_answers.SOURCE]
+    drafts = [g for g in general if g.source == essay_answers.SOURCE]
+    if common:
+        notes.append(f"Answered {len(common)} common question{'s' if len(common) != 1 else ''}"
                      " with general answers. Read them before you submit.")
+    if drafts:
+        notes.append(f"Drafted {len(drafts)} written answer{'s' if len(drafts) != 1 else ''} "
+                     "from your verified experience. Check and edit them before you submit.")
     if applied:
         notes.insert(0, "You already applied to this job. Check before submitting again.")
     return FillPlanOut(
@@ -454,23 +462,33 @@ def _needs_documents(f: FormField) -> bool:
 
 async def _general_answers(session: AsyncSession, user_id: uuid.UUID, body: FillPlanIn,
                            pairs: list[tuple[FormField, PageField]],
-                           mapping: MappingResult) -> list[FillValue]:
+                           mapping: MappingResult) -> tuple[list[FillValue], dict[str, str]]:
+    """General answers and drafted written answers, plus, for written questions the verified
+    facts do not cover, why they are left for the user."""
     filled = {f.name for f in mapping.filled}
     open_fields = [(f, page) for f, page in pairs if f.name not in filled]
+    uncovered: dict[str, str] = {}
     if not open_fields:
-        return []
+        return [], uncovered
     profile = await load_profile(session, user_id)
     job = await session.get(JobPosting, body.job_id) if body.job_id else None
     company_row = await session.get(Company, job.company_id) if job and job.company_id else None
     out: list[FillValue] = []
     for f, page in open_fields:
-        ga = general_answers.answer(f, profile, job, company_row.name if company_row else None,
-                                    page.max_length)
+        company = company_row.name if company_row else None
+        ga = general_answers.answer(f, profile, job, company, page.max_length)
         if ga is not None:
             out.append(FillValue(name=f.name, label=f.label, kind=f.kind, value=ga.value,
                                  source=general_answers.SOURCE, source_ref=ga.kind,
                                  sensitive=general_answers.is_demographic(f)))
-    return out
+        elif essay_answers.is_essay(f, page.max_length):
+            d = essay_answers.draft(f, profile, company, page.max_length)
+            if d.value:
+                out.append(FillValue(name=f.name, label=f.label, kind=f.kind, value=d.value,
+                                     source=essay_answers.SOURCE, source_ref="essay"))
+            elif d.reason:
+                uncovered[f.name] = d.reason
+    return out, uncovered
 
 
 # ---- recording the user's own submission --------------------------------------------------
