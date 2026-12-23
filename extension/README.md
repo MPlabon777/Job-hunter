@@ -63,7 +63,15 @@ up what you typed), then click **Fill and remember**:
 - Questions only you may answer (such as "is a bot filling this in?"), files and passwords have
   no box in the panel.
 
-## Install (developer mode)
+## Install
+
+**From the zip** (no code checkout needed): download `job-hunter-autofill-<version>.zip`
+(built by `npm run package`, and by every CI run as the `job-hunter-autofill` artifact),
+unzip it somewhere permanent, then follow `INSTALL.txt` inside: `chrome://extensions` →
+**Developer mode** → **Load unpacked** → the unzipped `job-hunter-autofill-<version>` folder.
+To update, unzip the new version over it and click reload on the extension's card.
+
+**From the repository:**
 
 1. Start Job-Hunter (`docker compose up`, see the main README). The API must be reachable, by
    default at `http://localhost:8000`.
@@ -172,12 +180,14 @@ cd extension
 npm ci
 npm run check   # syntax check of every script
 npm test        # unit tests (jsdom): form reading, filling, the panel, API client
+npm run package # dist/job-hunter-autofill-<version>.zip, ready to install
 ```
 
 End-to-end test in a real Chromium against a running API (:8000) and mock ATS (:8100):
 
 ```bash
 cd backend && uv run python ../e2e/extension_e2e.py --shots /tmp/shots
+# or against an unzipped package: EXTENSION_DIR=/path/to/job-hunter-autofill-<version> ...
 ```
 
 Layout:
