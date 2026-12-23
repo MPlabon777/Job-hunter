@@ -167,3 +167,34 @@ def test_field_keys_are_escaped_in_selectors() -> None:
 
     assert locator_for('cards[a"b]') == '[name="cards[a\\"b]"]'
     assert locator_for("#x\\y") == '[id="x\\\\y"]'
+
+
+def test_authorized_without_sponsorship_needs_both_answers() -> None:
+    label = "Are you legally authorized to work in the United States without sponsorship?"
+
+    def answer(auth: str | None, sponsor: str | None,
+               options: list[str] | None = None) -> str | None:
+        saved = [SavedAnswer(key=k, question=k, answer=v) for k, v in (
+            ("work_authorization", auth), ("requires_sponsorship", sponsor)) if v]
+        r = map_fields([f("QA_1", label, "radio", True, options or ["YES", "NO"])],
+                       CTX.model_copy(update={"answers": saved}))
+        return r.filled[0].value if r.filled else None
+
+    assert answer("Yes", "No") == "YES"
+    assert answer("Yes", "Yes") == "NO"  # authorized, but only with sponsorship
+    assert answer("No", "No") == "NO"
+    assert answer("Yes", None) is None  # never from work authorization alone
+    assert answer(None, "No") is None
+    assert answer("Yes", "No", ["Yes", "No"]) == "Yes"
+    # The same question, worded differently.
+    r = map_fields([f("q", "Can you work in the US without the need for visa sponsorship now "
+                      "or in the future?", "select", True, ["Yes", "No"])], CTX.model_copy(
+        update={"answers": [SavedAnswer(key="work_authorization", question="x", answer="Yes"),
+                            SavedAnswer(key="requires_sponsorship", question="y",
+                                        answer="No")]}))
+    assert r.filled[0].value == "Yes"
+    # Plain sponsorship questions still use the sponsorship answer alone.
+    r = map_fields([f("q", "Will you now or in the future require sponsorship?", "select", True,
+                      ["Yes", "No"])], CTX.model_copy(update={"answers": [
+                          SavedAnswer(key="requires_sponsorship", question="y", answer="No")]}))
+    assert r.filled[0].value == "No"

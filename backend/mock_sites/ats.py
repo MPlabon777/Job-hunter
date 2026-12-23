@@ -27,6 +27,9 @@ Forms live at /{board}/jobs/{job_id}. The job id prefix picks a behaviour:
 application whose first page has no <form>, then questions on the same address, then a
 second page with the final submit.
 
+/workable/{account}/j/{code}/apply/ copies the Workable markup found on a real form (icon-only
+drop zone label, radio groups named by aria-labelledby).
+
 Submissions are kept in memory; GET /api/applications lets the status checker verify one.
 """
 
@@ -53,6 +56,9 @@ app.include_router(ats_families.router)
 STYLE = """<style>body{font-family:sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem}
 label{display:block;margin:.8rem 0 .2rem}input,select,textarea{width:100%;padding:.4rem}
 input[type=radio],input[type=checkbox]{width:auto;margin-right:.4rem}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+[role=radio]{display:inline-block;border:1px solid #999;padding:.3rem .8rem;margin:.2rem}
+[role=radio][aria-checked=true]{background:#def}
 fieldset{margin:1rem 0}.req{color:#b00}
 .select__control{display:flex;border:1px solid #999;padding:.3rem;cursor:pointer}
 .select__value-container{flex:1;display:flex;gap:.3rem}.select__input{border:0;flex:1}
@@ -446,6 +452,98 @@ async def careers_submit(slug: str, request: Request) -> HTMLResponse:
         "job": f"careers/{slug}", "email": json.loads(fields.get("step1") or "{}").get("email", ""),
         "confirmation": conf, "received_at": datetime.now(UTC).isoformat(), "files": {},
         "fields": fields,
+    })
+    return RedirectResponse(f"/confirmation/{conf}", status_code=303)  # type: ignore[return-value]
+
+
+# ---- Workable-style form ---------------------------------------------------------------
+#
+# /workable/{account}/j/{code}/apply/ copies the markup that tripped the extension on a real
+# Workable form: the resume drop zone's <label for> holds only an icon whose <svg> carries
+# fallback text, the input is named by aria-labelledby (a "Resume" span plus a description),
+# and yes/no questions are <fieldset role="radiogroup"> groups without a <legend>, named by
+# aria-labelledby, whose options are div[role=radio] around a radio input and a "YES" span.
+
+_SVG = ('<svg viewBox="0 0 24 24" width="24" height="24"><title>upload</title>'
+        "<text>SVGs not supported by this browser.</text></svg>")
+
+
+def _wk_text(name: str, label: str, kind: str = "text", required: bool = True) -> str:
+    req = ' required aria-required="true"' if required else ""
+    return (f'<div class="field" data-ui="{name}"><span id="{name}_label" class="label">'
+            f'{label}{" *" if required else ""}</span><input id="{name}" name="{name}" '
+            f'type="{kind}" aria-labelledby="{name}_label"{req}></div>')
+
+
+def _wk_yes_no(qid: str, question: str) -> str:
+    opts = "".join(
+        f'<div role="radio" aria-checked="false" tabindex="0" class="option" '
+        f'data-ui="option-{v}"><input type="radio" name="{qid}" value="{v}" tabindex="-1" '
+        f'class="visually-hidden"><span class="option-text">{t}</span></div>'
+        for v, t in (("true", "YES"), ("false", "NO")))
+    return (f'<div class="field"><span id="{qid}_label" class="question">{question} *</span>'
+            f'<fieldset role="radiogroup" data-ui="{qid}" aria-labelledby="{qid}_label" '
+            f'aria-required="true">{opts}</fieldset></div>')
+
+
+WK_JS = """<script>
+document.querySelectorAll('[role=radio]').forEach(function (opt) {
+  var input = opt.querySelector('input');
+  function sync() {
+    document.querySelectorAll('input[name="' + input.name + '"]').forEach(function (i) {
+      i.closest('[role=radio]').setAttribute('aria-checked', String(i.checked)); });
+  }
+  opt.addEventListener('click', function (e) {
+    if (e.target !== input) { input.checked = true; input.dispatchEvent(new Event('change',
+      { bubbles: true })); }
+    sync();
+  });
+  input.addEventListener('change', sync);
+});
+</script>"""
+
+
+@app.get("/workable/{account}/j/{code}/apply/", response_class=HTMLResponse)
+async def workable_form(account: str, code: str) -> HTMLResponse:
+    company = _company(account)
+    body = (
+        f'<h1>Senior QA Engineer</h1><p class="company">{html.escape(company)}</p>'
+        f'<form data-ui="application-form" method="post" '
+        f'action="/workable/{html.escape(account)}/j/{html.escape(code)}/submit" '
+        'enctype="multipart/form-data">'
+        "<h2>Personal information</h2>"
+        + _wk_text("firstname", "First name") + _wk_text("lastname", "Last name")
+        + _wk_text("email", "Email", "email") + _wk_text("phone", "Phone", "tel")
+        + '<div class="field" data-ui="resume-field"><span id="input_files_label" '
+          'class="label">Resume *</span>'
+          f'<label for="input_files_input" class="dropzone">{_SVG}</label>'
+          '<span id="description_input_files_input" class="hint">Upload a file or drag and '
+          f'drop here {_SVG} (.pdf, .doc, .docx, .odt, .rtf)</span>'
+          '<input type="file" id="input_files_input" name="resume" data-ui="resume" '
+          'accept=".pdf,.doc,.docx,.odt,.rtf" class="visually-hidden" '
+          'aria-labelledby="input_files_label description_input_files_input" '
+          'aria-required="true"></div>'
+        + '<div class="field"><span id="cover_letter_label" class="label">Cover letter</span>'
+          '<textarea id="cover_letter" name="cover_letter" '
+          'aria-labelledby="cover_letter_label"></textarea></div>'
+        + "<h2>Questions</h2>"
+        + _wk_yes_no("QA_12768168", "Are you legally authorized to work in the United States "
+                     "without sponsorship?")
+        + _wk_yes_no("QA_12768169", "Will you now or in the future require visa sponsorship?")
+        + '<button type="submit" data-ui="apply-button">Submit application</button></form>'
+        + WK_JS)
+    return _page(f"Senior QA Engineer - {company}", body)
+
+
+@app.post("/workable/{account}/j/{code}/submit", response_class=HTMLResponse)
+async def workable_submit(account: str, code: str, request: Request) -> HTMLResponse:
+    form = await request.form()
+    conf = f"WK-{secrets.token_hex(4).upper()}"
+    SUBMISSIONS.append({
+        "job": f"workable/{account}/{code}", "email": str(form.get("email", "")).lower(),
+        "confirmation": conf, "received_at": datetime.now(UTC).isoformat(),
+        "files": {k: v.filename for k, v in form.items() if hasattr(v, "filename")},
+        "fields": {k: str(v) for k, v in form.items() if not hasattr(v, "filename")},
     })
     return RedirectResponse(f"/confirmation/{conf}", status_code=303)  # type: ignore[return-value]
 

@@ -143,6 +143,20 @@ async def test_a_turned_around_question_never_answers_the_usual_one(
     assert [e["name"] for e in plan["escalations"]] == ["s"]
 
 
+async def test_authorized_without_sponsorship_is_remembered_from_the_panel(
+        client: httpx.AsyncClient) -> None:
+    h, job_id = await _setup(client)
+    label = "Are you authorized to work in the United States without sponsorship?"
+    field = {"name": "a", "label": label, "kind": "radio", "required": True,
+             "options": ["Yes", "No"]}
+    assert (await _plan(client, h, job_id, [field]))["values"] == []
+    r = await client.post("/api/v1/extension/answers", headers=h, json={"answers": [
+        {"question": label, "kind": "radio", "options": ["Yes", "No"], "answer": "Yes"}]})
+    assert r.status_code == 200, r.text
+    plan = await _plan(client, h, job_id, [field])
+    assert [v["value"] for v in plan["values"]] == ["Yes"]
+
+
 async def test_panel_answers_that_are_refused(client: httpx.AsyncClient) -> None:
     h, _ = await _setup(client)
     for bad in (
