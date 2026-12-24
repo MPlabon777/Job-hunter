@@ -31,3 +31,16 @@ def test_workable_job_refs() -> None:
         "workable", "28FBA4E8D6")
     assert ats_job_ref("https://apply.workable.com/j/28fba4e8d6") == ("workable", "28FBA4E8D6")
     assert ats_job_ref("https://apply.workable.com/aretum/") is None
+
+
+def test_watchlist_board_names_allow_dots_but_not_dot_only() -> None:
+    import pydantic
+    import pytest
+
+    from app.schemas.jobs import WatchlistCompanyIn
+
+    ok = WatchlistCompanyIn(name="Rivian VW", ats_type="ashby", board_token="rivianvw.tech")
+    assert ok.board_token == "rivianvw.tech"
+    for bad in ("..", ".", "a/b"):
+        with pytest.raises(pydantic.ValidationError):
+            WatchlistCompanyIn(name="x", ats_type="ashby", board_token=bad)
