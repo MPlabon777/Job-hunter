@@ -106,7 +106,7 @@ from it.
 | Lever | yes (companies on your watchlist) | yes | a live Lever form (Dec 2026) |
 | Ashby | yes (companies on your watchlist) | yes | a live Ashby form (Dec 2026) |
 | Workable | no: import through the extension | yes | a live Workable form (Dec 2026) |
-| SmartRecruiters (two-step forms) | no: import through the extension | yes | a live SmartRecruiters form (Dec 2026) |
+| SmartRecruiters (two-step forms) | yes (companies on your watchlist) | yes | a live SmartRecruiters form (Dec 2026) |
 | BambooHR | no: import through the extension | assisted only, until one supervised live submission works | its usual public structure, not yet a live form |
 | Jobvite (multi-page forms) | no: import through the extension | assisted only, until one supervised live submission works | its usual public structure, not yet a live form |
 | iCIMS | only guest forms on the employer's own page, in assisted mode | its usual structure |
@@ -115,7 +115,7 @@ from it.
 Every system is tested end to end against a look-alike test site (`backend/mock_sites/
 ats_families.py`). None has yet submitted to a real employer: watch the first live day.
 
-The search finds Greenhouse, Lever and Ashby jobs for the companies on your watchlist, and Adzuna
+The search finds Greenhouse, Lever, Ashby and SmartRecruiters jobs for the companies on your watchlist, and Adzuna
 jobs when Adzuna keys are set. Adzuna listings link to Adzuna, not to the employer's form,
 so the autopilot does not prepare them; open them from the Jobs page and apply with the
 extension. Jobs on the other systems reach the autopilot when you import them with the

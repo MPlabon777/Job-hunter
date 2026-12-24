@@ -47,7 +47,8 @@ class Settings(BaseSettings):
 
     # Job discovery
     discovery_interval_minutes: int = 45
-    enabled_sources: Annotated[list[str], NoDecode] = ["greenhouse", "lever", "ashby", "adzuna"]
+    enabled_sources: Annotated[list[str], NoDecode] = ["greenhouse", "lever", "ashby",
+                                                       "smartrecruiters", "adzuna"]
     adzuna_app_id: str = ""
     adzuna_app_key: SecretStr = SecretStr("")
     adzuna_country: str = "us"

@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -22,6 +22,7 @@ from app.sources.normalize import (
     html_to_text,
     title_matches,
 )
+from app.sources.smartrecruiters import SmartRecruitersAdapter
 from app.sources.titles import expand_titles
 
 FIX = Path(__file__).parents[1] / "fixtures" / "sources"
@@ -90,6 +91,48 @@ async def test_ashby_normalizes_and_flags_invalid_boards() -> None:
     assert qa.location == "Bengaluru, India" and qa.remote_type == "remote"
     assert qa.employment_type == "contract" and qa.salary_min is None
     assert str(qa.apply_url) == str(qa.canonical_url)
+
+
+async def test_smartrecruiters_reads_back_to_window_and_fetches_wanted_ads() -> None:
+    now = datetime.now(UTC)
+    api = "https://api.smartrecruiters.com/v1/companies"
+
+    def posting(pid: str, name: str, days_ago: int, **extra: object) -> dict[str, object]:
+        return {"id": pid, "name": name, "releasedDate": (now - timedelta(days=days_ago))
+                .isoformat().replace("+00:00", "Z"), **extra}
+
+    loc = {"city": "Sunnyvale", "region": "CA", "country": "us", "remote": False,
+           "hybrid": True, "fullLocation": "Sunnyvale, CA, United States"}
+    detail = posting("744000111", "Senior SDET", 1, location=loc, active=True,
+                     typeOfEmployment={"id": "permanent", "label": "Full-time"},
+                     postingUrl="https://jobs.smartrecruiters.com/ExampleCo/744000111-senior-sdet",
+                     applyUrl="https://jobs.smartrecruiters.com/ExampleCo/744000111-senior-sdet?oga=true",
+                     jobAd={"sections": {
+                         "companyDescription": {"title": "About us", "text": "<p>Skip</p>"},
+                         "jobDescription": {"title": "The role", "text": "<p>Build Selenium tests</p>"},
+                         "qualifications": {"title": "You have", "text": "<ul><li>Python</li></ul>"}}})
+    listing = {"totalFound": 4, "content": [
+        posting("744000111", "Senior SDET", 1),
+        posting("744000222", "Plant Technician", 2),
+        posting("744000333", "QA Automation Engineer", 3),
+        posting("744000444", "SDET", 60),  # older than the window: reading stops here
+    ]}
+    http = _http({
+        f"{api}/ExampleCo/postings/744000111": httpx.Response(200, json=detail),
+        f"{api}/ExampleCo/postings/744000333": httpx.Response(500),
+        f"{api}/ExampleCo/postings": httpx.Response(200, json=listing),
+    })
+    result = await SmartRecruitersAdapter(http).search(SearchQuery(
+        titles=["SDET", "QA Automation Engineer"], freshness_days=4,
+        companies=[CompanyRef(name="ExampleCo", board_token="ExampleCo")]))
+    assert [j.source_job_id for j in result.jobs] == ["744000111"]
+    assert len(result.errors) == 1 and "744000333" in result.errors[0]
+    assert result.complete_boards == [] and result.invalid_boards == []
+    job = result.jobs[0]
+    assert job.location == "Sunnyvale, CA, United States" and job.remote_type == "hybrid"
+    assert job.employment_type == "full_time" and job.ats_type == "smartrecruiters"
+    assert "Selenium" in (job.description_text or "") and "Skip" not in (job.description_text or "")
+    assert str(job.apply_url).endswith("?oga=true") and not job.complete_feed
 
 
 async def test_adzuna_requires_keys_and_ignores_predicted_salary() -> None:
