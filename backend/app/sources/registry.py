@@ -2,6 +2,7 @@
 
 from app.core.config import Settings, get_settings
 from app.sources.adzuna import AdzunaAdapter
+from app.sources.ashby import AshbyAdapter
 from app.sources.base import JobSourceAdapter
 from app.sources.greenhouse import GreenhouseAdapter
 from app.sources.http import SourceHttp
@@ -17,6 +18,7 @@ def build_adapters(
     available: dict[str, JobSourceAdapter] = {
         "greenhouse": GreenhouseAdapter(http),
         "lever": LeverAdapter(http),
+        "ashby": AshbyAdapter(http),
         "adzuna": AdzunaAdapter(
             http,
             settings.adzuna_app_id,

@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from app.sources.adzuna import AdzunaAdapter
+from app.sources.ashby import AshbyAdapter
 from app.sources.base import CompanyRef, SearchQuery
 from app.sources.greenhouse import GreenhouseAdapter
 from app.sources.http import SourceHttp
@@ -68,6 +69,27 @@ async def test_lever_normalizes() -> None:
     assert job.remote_type == "hybrid" and job.location == "Atlanta, GA"
     assert job.salary_min == 100000 and "Selenium and Java" in (job.description_text or "")
     assert str(job.apply_url).endswith("/apply")
+
+
+async def test_ashby_normalizes_and_flags_invalid_boards() -> None:
+    http = _http({"https://api.ashbyhq.com/posting-api/job-board/exampleco":
+                  httpx.Response(200, json=json.loads((FIX / "ashby_board.json").read_text()))})
+    result = await AshbyAdapter(http).search(SearchQuery(companies=[
+        CompanyRef(name="ExampleCo", board_token="exampleco"),
+        CompanyRef(name="Gone", board_token="gone-co")]))
+    assert result.invalid_boards == ["gone-co"] and result.complete_boards == ["exampleco"]
+    assert len(result.jobs) == 2  # the unlisted job and the one without a title are dropped
+    sdet, qa = result.jobs
+    assert sdet.title == "Senior SDET" and sdet.remote_type == "hybrid"
+    assert sdet.location == "New York, United States; Remote - US, United States"
+    assert sdet.employment_type == "full_time" and sdet.ats_type == "ashby"
+    assert sdet.salary_min == Decimal(140000) and sdet.salary_max == Decimal(170000)
+    assert sdet.salary_currency == "USD"
+    assert sdet.posted_at == datetime(2026, 12, 22, 15, 0, tzinfo=UTC)
+    assert str(sdet.apply_url).endswith("/application")
+    assert qa.location == "Bengaluru, India" and qa.remote_type == "remote"
+    assert qa.employment_type == "contract" and qa.salary_min is None
+    assert str(qa.apply_url) == str(qa.canonical_url)
 
 
 async def test_adzuna_requires_keys_and_ignores_predicted_salary() -> None:

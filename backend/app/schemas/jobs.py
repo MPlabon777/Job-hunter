@@ -56,7 +56,7 @@ class SearchRunOut(BaseModel):
 class WatchlistCompanyIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=255)
-    ats_type: str = Field(pattern=r"^(greenhouse|lever)$")
+    ats_type: str = Field(pattern=r"^(greenhouse|lever|ashby)$")
     board_token: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
 
 

@@ -165,7 +165,9 @@ class LabelDrivenAdapter:
         """Return a problem description, or None when the page is the expected site."""
         want = urlparse(expected_url).hostname
         got = urlparse(page.url).hostname
-        if want != got:
+        # A move between the same ATS's own hosts (Greenhouse sends boards.greenhouse.io to
+        # job-boards.greenhouse.io) is still the employer's official form.
+        if want != got and not (self.matches(expected_url) and self.matches(page.url)):
             return f"Redirected to {got}, expected {want}"
         if not self.matches(page.url):
             return f"{got} is not a {self.name} application site"
