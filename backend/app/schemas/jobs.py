@@ -3,7 +3,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.db.enums import JobStatus, UserJobStateValue
 
@@ -57,7 +57,16 @@ class WatchlistCompanyIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=255)
     ats_type: str = Field(pattern=r"^(greenhouse|lever|ashby|smartrecruiters)$")
-    board_token: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
+    # Ashby and Lever board names may contain dots (rivianvw.tech); a name of dots alone
+    # would change the API path, so it is refused.
+    board_token: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,100}$")
+
+    @field_validator("board_token")
+    @classmethod
+    def _not_dots_only(cls, value: str) -> str:
+        if not value.strip("."):
+            raise ValueError("board name cannot be only dots")
+        return value
 
 
 class WatchlistCompanyOut(BaseModel):

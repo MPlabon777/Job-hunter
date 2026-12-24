@@ -22,3 +22,16 @@ def test_job_refs_from_board_urls() -> None:
     assert ats_job_ref("https://jobs.smartrecruiters.com/BoschGroup") is None
     assert ats_job_ref("https://jobs.ashbyhq.com/acme/0b6c4f1e-2c1a-4d6f-9f7e-1a2b3c4d5e6f"
                        "/application") == ("ashby", "0b6c4f1e-2c1a-4d6f-9f7e-1a2b3c4d5e6f")
+
+
+def test_watchlist_board_names_allow_dots_but_not_dot_only() -> None:
+    import pydantic
+    import pytest
+
+    from app.schemas.jobs import WatchlistCompanyIn
+
+    ok = WatchlistCompanyIn(name="Rivian VW", ats_type="ashby", board_token="rivianvw.tech")
+    assert ok.board_token == "rivianvw.tech"
+    for bad in ("..", ".", "a/b"):
+        with pytest.raises(pydantic.ValidationError):
+            WatchlistCompanyIn(name="x", ats_type="ashby", board_token=bad)
