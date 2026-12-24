@@ -23,7 +23,9 @@ from app.sources.normalize import (
 
 # Lower rank wins when two sources carry the same job: the employer's own feed is canonical.
 # Pages added from the browser extension never outrank a real source.
-SOURCE_RANK = {"greenhouse": 0, "lever": 0, "mock": 0, "adzuna": 1, "browser_extension": 2}
+SOURCE_RANK = {"greenhouse": 0, "lever": 0, "ashby": 0, "mock": 0, "adzuna": 1,
+               "browser_extension": 2}
+BOARD_SOURCES = ("greenhouse", "lever", "ashby")  # employer boards a watchlist can follow
 DUPLICATE_CONTAINMENT = 0.8
 
 
@@ -66,7 +68,7 @@ async def get_or_create_company(
     if company is None:
         company = Company(id=uuid7(), name=name, normalized_name=normalized)
         session.add(company)
-    if ats_type and token and not company.ats_board_token and ats_type in ("greenhouse", "lever"):
+    if ats_type and token and not company.ats_board_token and ats_type in BOARD_SOURCES:
         company.ats_type, company.ats_board_token = ats_type, token
     return company
 

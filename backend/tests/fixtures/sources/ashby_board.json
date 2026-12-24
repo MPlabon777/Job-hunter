@@ -1,0 +1,19 @@
+{"apiVersion": "1", "jobs": [
+ {"id": "11111111-2222-4333-8444-555555555555", "title": "Senior SDET", "employmentType": "FullTime",
+  "location": "New York", "address": {"postalAddress": {"addressCountry": "United States", "addressRegion": "NY"}},
+  "secondaryLocations": [{"location": "Remote - US", "address": {"postalAddress": {"addressCountry": "United States"}}}],
+  "publishedAt": "2026-12-22T15:00:00.000+00:00", "isListed": true, "isRemote": false, "workplaceType": "Hybrid",
+  "jobUrl": "https://jobs.ashbyhq.com/exampleco/11111111-2222-4333-8444-555555555555",
+  "applyUrl": "https://jobs.ashbyhq.com/exampleco/11111111-2222-4333-8444-555555555555/application",
+  "descriptionHtml": "<p>Build Playwright and Python test frameworks.</p>",
+  "descriptionPlain": "Build Playwright and Python test frameworks.",
+  "compensation": {"summaryComponents": [
+    {"compensationType": "Equity", "interval": "NONE", "minValue": null, "maxValue": null},
+    {"compensationType": "Salary", "interval": "1 YEAR", "currencyCode": "USD", "minValue": 140000, "maxValue": 170000}]}},
+ {"id": "hidden-1", "title": "Unlisted role", "isListed": false, "jobUrl": "https://jobs.ashbyhq.com/exampleco/x"},
+ {"id": "no-title", "jobUrl": "https://jobs.ashbyhq.com/exampleco/y"},
+ {"id": "22222222-2222-4333-8444-555555555555", "title": "QA Engineer", "employmentType": "Contract",
+  "location": "Bengaluru", "address": {"postalAddress": {"addressCountry": "India"}},
+  "publishedAt": "2026-12-21T09:00:00Z", "isRemote": true,
+  "jobUrl": "https://jobs.ashbyhq.com/exampleco/22222222-2222-4333-8444-555555555555"}
+]}

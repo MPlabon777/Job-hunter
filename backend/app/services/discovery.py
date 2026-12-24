@@ -24,7 +24,7 @@ from app.sources.normalize import normalize_company, title_matches
 from app.sources.titles import expand_titles
 
 log = get_logger(__name__)
-ATS_SOURCES = {"greenhouse", "lever"}
+ATS_SOURCES = {"greenhouse", "lever", "ashby"}
 
 
 class DiscoverySummary(BaseModel):

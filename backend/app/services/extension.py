@@ -134,6 +134,10 @@ def ats_job_ref(page_url: str) -> tuple[str, str] | None:
     gh_jid = query.get("gh_jid")
     if gh_jid and gh_jid.isdigit():  # a careers page embedding a Greenhouse job
         return "greenhouse", gh_jid
+    if host == "jobs.ashbyhq.com":
+        m = LEVER_PATH.match(parts.path)  # same shape: /{board}/{uuid}
+        if m:
+            return "ashby", m.group(2).lower()
     if host in ("jobs.lever.co", "jobs.eu.lever.co"):
         m = LEVER_PATH.match(parts.path)
         if m:
