@@ -23,9 +23,10 @@ from app.sources.normalize import (
 
 # Lower rank wins when two sources carry the same job: the employer's own feed is canonical.
 # Pages added from the browser extension never outrank a real source.
-SOURCE_RANK = {"greenhouse": 0, "lever": 0, "ashby": 0, "mock": 0, "adzuna": 1,
-               "browser_extension": 2}
-BOARD_SOURCES = ("greenhouse", "lever", "ashby")  # employer boards a watchlist can follow
+SOURCE_RANK = {"greenhouse": 0, "lever": 0, "ashby": 0, "smartrecruiters": 0, "mock": 0,
+               "adzuna": 1, "browser_extension": 2}
+# Employer job boards a watchlist can follow.
+BOARD_SOURCES = ("greenhouse", "lever", "ashby", "smartrecruiters")
 DUPLICATE_CONTAINMENT = 0.8
 
 

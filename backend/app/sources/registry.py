@@ -8,6 +8,7 @@ from app.sources.greenhouse import GreenhouseAdapter
 from app.sources.http import SourceHttp
 from app.sources.lever import LeverAdapter
 from app.sources.mock import MockAdapter
+from app.sources.smartrecruiters import SmartRecruitersAdapter
 
 
 def build_adapters(
@@ -19,6 +20,7 @@ def build_adapters(
         "greenhouse": GreenhouseAdapter(http),
         "lever": LeverAdapter(http),
         "ashby": AshbyAdapter(http),
+        "smartrecruiters": SmartRecruitersAdapter(http),
         "adzuna": AdzunaAdapter(
             http,
             settings.adzuna_app_id,

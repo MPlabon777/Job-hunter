@@ -12,3 +12,13 @@ async def test_greenhouse_host_move_is_still_the_official_form() -> None:
     problem = await adapter.verify_destination(
         elsewhere, "https://boards.greenhouse.io/acme/jobs/123")  # type: ignore[arg-type]
     assert problem is not None and "Redirected" in problem
+
+
+def test_job_refs_from_board_urls() -> None:
+    from app.services.extension import ats_job_ref
+
+    assert ats_job_ref("https://jobs.smartrecruiters.com/BoschGroup/744000168809989-staff-"
+                       "engineer?oga=true") == ("smartrecruiters", "744000168809989")
+    assert ats_job_ref("https://jobs.smartrecruiters.com/BoschGroup") is None
+    assert ats_job_ref("https://jobs.ashbyhq.com/acme/0b6c4f1e-2c1a-4d6f-9f7e-1a2b3c4d5e6f"
+                       "/application") == ("ashby", "0b6c4f1e-2c1a-4d6f-9f7e-1a2b3c4d5e6f")

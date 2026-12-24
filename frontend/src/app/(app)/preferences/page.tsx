@@ -244,7 +244,7 @@ function Watchlist() {
       <form className="row gap-s wrap" onSubmit={add}>
         <input required placeholder="Company name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         <select value={form.ats_type} aria-label="Board type" onChange={(e) => setForm({ ...form, ats_type: e.target.value })}>
-          <option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="ashby">Ashby</option>
+          <option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="ashby">Ashby</option><option value="smartrecruiters">SmartRecruiters</option>
         </select>
         <input required pattern="[A-Za-z0-9_-]{1,100}" placeholder="Board token (from the board URL)" value={form.board_token} onChange={(e) => setForm({ ...form, board_token: e.target.value })} />
         <button className="btn btn-s">Add</button>
