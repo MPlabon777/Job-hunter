@@ -1,30 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { Badge, Card, ErrorBox, Notice } from "@/components/ui";
+import { useState } from "react";
+import { AnswerTable, PreviewImage } from "@/components/filled-form";
+import { Card, ErrorBox, Notice } from "@/components/ui";
 import { useAction, useApi } from "@/components/useApi";
 import { api } from "@/lib/api";
 import { humanize } from "@/lib/format";
 import type { ApplicationAnswer, ApplicationDetail, PipelineResult } from "@/lib/types";
-
-const SOURCE: Record<string, string> = {
-  profile: "Your profile", document: "Approved document", saved_answer: "Your saved answer",
-  approved_cover_letter: "Approved cover letter",
-};
-
-function PreviewImage({ appId, version }: { appId: string; version: string }) {
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => {
-    let revoke: string | null = null;
-    api<Blob>(`/applications/${appId}/preview.png`, { raw: true })
-      .then((b) => { revoke = URL.createObjectURL(b); setUrl(revoke); })
-      .catch(() => setUrl(null));
-    return () => { if (revoke) URL.revokeObjectURL(revoke); };
-  }, [appId, version]);
-  return url ? <details><summary className="small">Screenshot of the filled form</summary>
-    <img src={url} alt="Filled application form" className="shot" /></details> : null;
-}
 
 export function SubmissionPanel({ app, onChange }: { app: ApplicationDetail; onChange: () => Promise<void> }) {
   const answers = useApi<ApplicationAnswer[]>(`/applications/${app.id}/answers?v=${encodeURIComponent(app.updated_at)}`);
@@ -80,19 +63,7 @@ export function SubmissionPanel({ app, onChange }: { app: ApplicationDetail; onC
       )}
       {awaitingSubmit && <p>Check every answer below. Approving submits exactly this form; if anything changes before then, you will be asked again.</p>}
       {showAnswers && (
-        <table className="table">
-          <thead><tr><th>Question</th><th>Answer</th><th>From</th></tr></thead>
-          <tbody>
-            {answers.data!.map((x) => (
-              <tr key={x.id}>
-                <td>{x.field_label}</td>
-                <td>{x.field_type === "file" ? <Badge tone="info">{x.answer?.split(":")[0].replace("_", " ")}</Badge> : <span className="prewrap">{(x.answer ?? "").slice(0, 300)}</span>}
-                  {x.sensitive && <Badge tone="ok">sensitive</Badge>}</td>
-                <td className="muted small">{SOURCE[x.source] ?? x.source}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <AnswerTable answers={answers.data!} />
       )}
       {submission && Array.isArray(submission.payload_snapshot.skipped_optional) && (submission.payload_snapshot.skipped_optional as string[]).length > 0 && awaitingSubmit && (
         <p className="small muted">Left blank (optional, no confirmed answer): {(submission.payload_snapshot.skipped_optional as string[]).join("; ")}</p>

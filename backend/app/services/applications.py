@@ -50,6 +50,8 @@ USER_SETTABLE = {S.UNDER_REVIEW, S.INTERVIEW, S.REJECTED, S.OFFER, S.WITHDRAWN, 
 # Longer than a worker task may run (15 minutes, workers/celery_app.py), so a lock never
 # expires under a run that is still filling or submitting a form.
 LOCK_TTL = timedelta(minutes=20)
+# Evidence keys of timeline notes that do not change the status.
+STOPPED, REQUESTED = "stopped", "requested"
 PRE_SUBMISSION_ORDER = [S.DISCOVERED, S.SHORTLISTED, S.ANALYZED, S.MATERIALS_PREPARED]
 
 
@@ -97,6 +99,22 @@ async def transition(
                                  evidence=evidence or {}))
     await session.flush()
     return app
+
+
+def note(session: AsyncSession, app: Application, actor: str,
+         evidence: dict[str, Any]) -> None:
+    """Add to the timeline without changing the status."""
+    session.add(ApplicationEvent(id=uuid7(), user_id=app.user_id, application_id=app.id,
+                                 from_status=app.status, to_status=app.status, actor=actor,
+                                 evidence=evidence))
+
+
+async def drop_pending_requests(session: AsyncSession, app_id: uuid.UUID) -> None:
+    """The user dealt with the application themselves: nothing is left to ask them."""
+    await session.execute(
+        update(ApprovalRequest).where(ApprovalRequest.application_id == app_id,
+                                      ApprovalRequest.status == ApprovalStatus.PENDING)
+        .values(status=ApprovalStatus.SUPERSEDED, decided_at=datetime.now(UTC)))
 
 
 async def advance_to(session: AsyncSession, app: Application, to: S, actor: str,

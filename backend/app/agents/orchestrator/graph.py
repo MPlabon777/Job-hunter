@@ -9,6 +9,9 @@
   resumes exactly where it stopped, in any process.
 * The orchestrator holds the application's row lock for the whole run, so no other agent or
   worker can change the same application concurrently.
+* An application started from Easy apply skips the separate document approval: the user reviews
+  the documents together with the filled form, in one step, before anything is submitted.
+  Autonomous mode submits it unseen only when automatic document approval is on too.
 * Every node re-checks the global pause switch. Documents are approved by the user, or, only
   in autonomous mode with the password-confirmed auto-approve setting, by policy.
 * Submission happens only in the submit node, through the Application agent, which enforces
@@ -65,6 +68,8 @@ class PipelineState(TypedDict, total=False):
     application_id: str
     use_llm: bool
     force: bool
+    easy_apply: bool  # one review of documents and form together
+    needs_review: bool
     score: int | None
     category: str | None
     analysis_id: str | None
@@ -179,7 +184,8 @@ async def research(state: PipelineState, config: RunnableConfig) -> dict[str, An
         await apps.advance_to(session, app, ApplicationStatus.ANALYZED, ACTOR,
                               {"analysis_id": str(out.analysis_id), "score": state.get("score")})
         update: dict[str, Any] = {"analysis_id": str(out.analysis_id), "steps": ["research"]}
-        if "posting_closed" in out.legitimacy_flags and not state.get("force"):
+        if "posting_closed" in out.legitimacy_flags and (state.get("easy_apply")
+                                                          or not state.get("force")):
             update["halt_reason"] = "The posting is closed"
         return update
 
@@ -212,9 +218,11 @@ async def cover_letter(state: PipelineState, config: RunnableConfig) -> dict[str
             "resume_version_id": state["resume_version_id"],
             "cover_letter_id": str(out.cover_letter_id)})
         await apps.transition(session, app, ApplicationStatus.PENDING_APPROVAL, ACTOR)
-        snapshot = {"application_id": state["application_id"],
-                    "resume_version_id": state["resume_version_id"],
-                    "cover_letter_id": str(out.cover_letter_id)}
+        snapshot: dict[str, Any] = {"application_id": state["application_id"],
+                                    "resume_version_id": state["resume_version_id"],
+                                    "cover_letter_id": str(out.cover_letter_id)}
+        if state.get("easy_apply"):
+            snapshot[application_agent.EASY_APPLY] = True  # reviewed with the filled form
         # Any older pending document approval for this application is superseded.
         for old in (await session.scalars(select(ApprovalRequest).where(
                 ApprovalRequest.application_id == app.id,
@@ -230,7 +238,7 @@ async def cover_letter(state: PipelineState, config: RunnableConfig) -> dict[str
         session.add(approval)
         job = await session.get(JobPosting, app.job_posting_id)
         company = await session.get(Company, job.company_id) if job and job.company_id else None
-        if not await _auto_documents(session, user_id):
+        if not state.get("easy_apply") and not await _auto_documents(session, user_id):
             notify(session, user_id, "approval_needed",
                    f"Review documents: {job.title if job else 'job'}"
                    + (f" at {company.name}" if company else ""),
@@ -248,6 +256,9 @@ async def document_approval(state: PipelineState, config: RunnableConfig) -> dic
         auto = await _auto_documents(session, uuid.UUID(state["user_id"]))
     if auto:
         decision: dict[str, Any] = {"approved": True, "reason": "automatic approval policy"}
+    elif state.get("easy_apply"):
+        # The user pressed Apply: fill the form with these documents, then review both.
+        decision = {"approved": True, "reason": "easy apply: reviewed with the filled form"}
     else:
         decision = interrupt({"kind": "documents", "application_id": state["application_id"],
                               "resume_version_id": state.get("resume_version_id"),
@@ -305,6 +316,7 @@ async def fill_preview(state: PipelineState, config: RunnableConfig) -> dict[str
     if out.outcome == "preview_ready":
         update["preview_hash"] = out.preview_hash
         update["submission_approval_id"] = str(out.approval_request_id)
+        update["needs_review"] = out.needs_review
     else:
         update["halt_reason"] = out.detail
     return update
@@ -319,7 +331,9 @@ async def submission_approval(state: PipelineState, config: RunnableConfig) -> d
         approval = await session.get(ApprovalRequest,
                                      uuid.UUID(state["submission_approval_id"]))  # type: ignore[arg-type]
         app = await _application(session, state)
-        if approval is None or approval.status != ApprovalStatus.PENDING:
+        expected = decision.get("expected_hash")
+        if (approval is None or approval.status != ApprovalStatus.PENDING
+                or (expected and expected != approval.snapshot_hash)):
             return {"halt_reason": "This submission preview is no longer current",
                     "steps": ["submission_approval"]}
         approval.status = ApprovalStatus.APPROVED if approved else ApprovalStatus.REJECTED
@@ -363,6 +377,8 @@ def _after_documents(state: PipelineState) -> str:
 async def _route_preview(state: PipelineState, config: RunnableConfig) -> str:
     if state.get("halt_reason"):
         return END
+    if state.get("needs_review"):
+        return "submission_approval"
     async with _UserSession(_deps(config), state["user_id"]) as session:
         prefs = await session.get(UserPreferences, uuid.UUID(state["user_id"]))
         autonomous = bool(prefs and prefs.automation_mode == AutomationMode.AUTONOMOUS)
@@ -415,6 +431,17 @@ def thread_id(application_id: uuid.UUID | str) -> str:
     return f"application:{application_id}"
 
 
+async def _record_stop(deps: PipelineDeps, user_id: uuid.UUID, app_id: uuid.UUID,
+                       reason: str) -> None:
+    """Keep why a run stopped on the application's timeline. A background run has nobody to
+    return the reason to. (Questions, manual steps and unconfirmed
+    submissions already leave their own record.)"""
+    async with _UserSession(deps, str(user_id)) as session:
+        app = await session.get(Application, app_id)
+        if app is not None:
+            apps.note(session, app, ACTOR, {apps.STOPPED: reason})
+
+
 async def _run(
     deps: PipelineDeps, saver: BaseCheckpointSaver, app_id: uuid.UUID,  # type: ignore[type-arg]
     user_id: uuid.UUID, graph_input: Any, *, reset: bool = False,
@@ -450,6 +477,9 @@ async def _run(
         status = "halted"
     else:
         status = "completed"
+    if status == "halted" and values.get("apply_outcome") not in (
+            "blocked", "needs_input", "uncertain", "already_applied"):
+        await _record_stop(deps, user_id, app_id, str(values["halt_reason"]))
     log.info("orchestrator.run", application_id=str(app_id), status=status,
              steps=values.get("steps"))
     return {"application_id": str(app_id), "status": status, "state": values}
@@ -457,7 +487,7 @@ async def _run(
 
 async def start(
     deps: PipelineDeps, saver: BaseCheckpointSaver, user_id: uuid.UUID,  # type: ignore[type-arg]
-    job_id: uuid.UUID, *, use_llm: bool = True, force: bool = False,
+    job_id: uuid.UUID, *, use_llm: bool = True, force: bool = False, easy_apply: bool = False,
 ) -> PipelineResult:
     """Prepare an application for a job. Re-running restarts the workflow from the top and
     supersedes any pending document approval; the application row itself is reused."""
@@ -471,9 +501,22 @@ async def start(
         app_id = app.id
     state: PipelineState = {"user_id": str(user_id), "job_id": str(job_id),
                             "application_id": str(app_id), "use_llm": use_llm, "force": force,
+                            "easy_apply": easy_apply,
                             "halt_reason": None, "outcome": None, "entry": "prepare",
                             "steps": []}
     return await _run(deps, saver, app_id, user_id, state, reset=True)
+
+
+async def easy_apply(deps: PipelineDeps, saver: BaseCheckpointSaver,  # type: ignore[type-arg]
+                     user_id: uuid.UUID, job_id: uuid.UUID) -> PipelineResult:
+    """The user pressed Apply on this job: documents and filled form in one go, whatever its
+    score is now. A retry that already has its documents only fills the form again."""
+    async with _UserSession(deps, str(user_id)) as session:
+        app = await apps.get_or_create(session, user_id, job_id, "user")
+        app_id, ready = app.id, app.status == ApplicationStatus.READY_TO_SUBMIT
+    if ready:
+        return await start_submission(deps, saver, user_id, app_id)
+    return await start(deps, saver, user_id, job_id, force=True, easy_apply=True)
 
 
 async def start_submission(
@@ -522,6 +565,10 @@ async def decide_documents(
 async def decide_submission(
     deps: PipelineDeps, saver: BaseCheckpointSaver, user_id: uuid.UUID,  # type: ignore[type-arg]
     application_id: uuid.UUID, *, approved: bool, reason: str | None = None,
+    expected_hash: str | None = None,
 ) -> PipelineResult:
+    """`expected_hash` ties an approval given earlier (then run in the background) to the
+    preview the user was looking at."""
     return await _resume(deps, saver, user_id, application_id, "submission_approval",
-                         {"approved": approved, "reason": reason})
+                         {"approved": approved, "reason": reason,
+                          "expected_hash": expected_hash})

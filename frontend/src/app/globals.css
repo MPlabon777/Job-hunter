@@ -188,3 +188,40 @@ label.check-block > span { grid-column: 2; font-weight: 400; }
 .h3 { font-size: 1rem; margin: 1.1rem 0 .5rem; }
 .health-dot { display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; margin-right: .35rem; background: var(--muted, #888); }
 .health-ok { background: #1f9d55; } .health-degraded { background: #d69e2e; } .health-failing { background: #e53e3e; }
+
+/* Easy apply: one column, thumb-sized controls, the main action always in reach. */
+.easy { display: flex; flex-direction: column; gap: 1rem; max-width: 760px; width: 100%; padding-bottom: 5rem; }
+.easy .btn { min-height: 2.5rem; justify-content: center; }
+.gap-m { gap: .8rem; }
+.easy-counts { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; text-align: center; font-size: .8rem; color: var(--muted); }
+.easy-counts strong { display: block; font-size: 1.4rem; color: var(--text); }
+.easy-items { list-style: none; margin: 0; padding: 0; }
+.easy-items li { display: flex; align-items: center; gap: .8rem; padding: .7rem 0; border-bottom: 1px solid var(--line); }
+.easy-items li:last-child { border-bottom: 0; }
+.easy-match { display: flex; flex-direction: column; gap: .6rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; box-shadow: var(--shadow); }
+.easy-picked { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+.easy-check { width: 1.4rem !important; height: 1.4rem; flex-shrink: 0; accent-color: var(--brand); }
+.tag-have { background: var(--good-soft); color: var(--good); }
+.easy-bar { position: fixed; bottom: 0; right: 0; left: 236px; z-index: 5; display: flex; justify-content: center; gap: .6rem; background: var(--panel); border-top: 1px solid var(--line); padding: .7rem 1rem calc(.7rem + env(safe-area-inset-bottom)); }
+.btn-big { flex: 1; max-width: 420px; font-size: 1.05rem; }
+.tabs { display: flex; gap: .3rem; border-bottom: 1px solid var(--line); }
+.tab { background: none; border: 0; border-bottom: 2px solid transparent; padding: .6rem .8rem; font: inherit; color: var(--muted); cursor: pointer; }
+.tab-on { color: var(--brand); border-bottom-color: var(--brand); font-weight: 600; }
+.spinner { width: 1.2rem; height: 1.2rem; border: 3px solid var(--line); border-top-color: var(--brand); border-radius: 50%; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 4s; } }
+@media (max-width: 900px) {
+  .easy-bar { left: 0; }
+  .easy .paper { padding: 1rem; max-height: none; }
+  /* Below 16px, iPhone zooms the page when a field gets focus. */
+  input, select, textarea { font-size: 16px; }
+}
+@media (max-width: 560px) {
+  /* Question, answer and source stacked: three columns do not fit a phone. */
+  .easy .table thead { display: none; }
+  .easy .table tr { display: block; padding: .55rem 0; border-bottom: 1px solid var(--line); }
+  .easy .table td { display: block; border: 0; padding: .1rem 0; overflow-wrap: anywhere; }
+  .easy .table td:first-child { color: var(--muted); font-size: .85rem; }
+  .easy-items li { flex-direction: column; align-items: stretch; gap: .5rem; }
+  .easy-items .btn:not(.btn-s) { width: 100%; }
+}

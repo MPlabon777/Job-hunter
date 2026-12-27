@@ -23,6 +23,7 @@ from app.api.deps import (
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.services import answer_profile as service
+from app.services import applications as apps
 
 router = APIRouter(prefix="/profile", tags=["profile"])
 log = get_logger(__name__)
@@ -63,6 +64,10 @@ async def _resume_ready(session: SessionDep, user_id: uuid.UUID, background: Bac
     ready = await service.ready_to_resume(session, user_id)
     if not ready:
         return []
+    for app_id in ready:  # shown as being worked on from now, not when a worker gets to it
+        apps.note(session, await apps.get(session, user_id, app_id), "user",
+                  {apps.REQUESTED: "questions answered"})
+    await session.commit()
     if get_settings().celery_eager:
         background.add_task(_resume_all, deps, user_id, ready)
     else:

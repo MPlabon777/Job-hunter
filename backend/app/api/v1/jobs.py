@@ -29,23 +29,11 @@ from app.schemas.jobs import (
 )
 from app.services import audit
 from app.services import jobs as job_store
+from app.services.easy_apply import freshness_band
 from app.sources.normalize import normalize_company
 from app.sources.seed_companies import SEED_COMPANIES
 
 router = APIRouter(tags=["jobs"])
-
-
-def freshness_band(posted_at: datetime | None, now: datetime) -> str:
-    if posted_at is None:
-        return "unknown"
-    age = now - posted_at
-    if age <= timedelta(hours=24):
-        return "last_24h"
-    if age <= timedelta(days=3):
-        return "1_3_days"
-    if age <= timedelta(days=7):
-        return "4_7_days"
-    return "older"
 
 
 def _base_query(user_id: uuid.UUID) -> Select:  # type: ignore[type-arg]

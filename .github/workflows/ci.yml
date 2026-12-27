@@ -129,6 +129,8 @@ jobs:
           for i in $(seq 1 30); do curl -sf localhost:3000/login > /dev/null && curl -sf localhost:8000/health > /dev/null && break; sleep 2; done
       - name: Browser smoke test
         run: backend/.venv/bin/python e2e/dashboard_smoke.py --shots /tmp/shots
+      - name: Easy apply on a phone-sized screen
+        run: backend/.venv/bin/python e2e/easy_apply_e2e.py --shots /tmp/shots/easy-apply
       - name: Browser extension test
         run: backend/.venv/bin/python e2e/extension_e2e.py --shots /tmp/shots/extension
       - if: failure()

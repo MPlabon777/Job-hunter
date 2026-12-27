@@ -28,8 +28,10 @@ export default function Overview() {
   return (
     <>
       <PageHead title="Overview" sub="What your agents found and what needs you."
-        actions={<button className="btn btn-primary" disabled={search.busy} onClick={() => void runSearch()}>
-          {search.busy ? "Searching…" : "Search for jobs now"}</button>} />
+        actions={<>
+          <Link className="btn btn-primary" href="/apply">Easy apply</Link>
+          <button className="btn" disabled={search.busy} onClick={() => void runSearch()}>
+            {search.busy ? "Searching…" : "Search for jobs now"}</button></>} />
       <ErrorBox error={search.error ?? summary.error} />
       {facts.data && verified === 0 && (
         <div className="alert alert-warn">

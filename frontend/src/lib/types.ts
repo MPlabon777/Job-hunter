@@ -189,3 +189,24 @@ export interface InboxQuestion {
   prompt: string | null; sensitive: boolean; always_ask: boolean; reason: string;
   applications: { id: string; job_title: string; company: string | null }[];
 }
+
+export type EasyStage = "working" | "review" | "documents" | "question" | "by_hand" | "unconfirmed"
+  | "sent" | "stopped";
+export interface EasyMatch {
+  job_id: string; title: string; company: string | null; location: string | null;
+  remote_type: string | null; salary_min: string | null; salary_max: string | null;
+  salary_currency: string | null; freshness: string; score: number | null;
+  matched: string[]; not_shown: string[]; one_tap: boolean; by_hand_reason: string | null;
+  apply_url: string;
+}
+export interface EasyItem {
+  application_id: string; job_id: string; title: string; company: string | null;
+  stage: EasyStage; detail: string | null; url: string | null; can_retry: boolean;
+  updated_at: string;
+}
+export interface EasyApply {
+  mode: AutomationMode; paused: boolean; sends_unseen: boolean; has_verified_facts: boolean;
+  live_submission_enabled: boolean; used_today: number; daily_limit: number;
+  matches: EasyMatch[]; more_matches: number; items: EasyItem[];
+}
+export interface EasyStarted { started: string[]; skipped: { job_id: string; reason: string }[] }

@@ -5,6 +5,9 @@ coordinates search, filtering, research, resume, cover letter, application, trac
 notification agents. The user stays in control: live submission is off by default, and
 every submission needs the user's authorization.
 
+The quickest way to use it is **Easy apply**: pick jobs, tap Apply, check each filled form, tap
+Send. It works on a phone; see [docs/easy-apply.md](docs/easy-apply.md).
+
 See [docs/architecture.md](docs/architecture.md), [docs/deployment.md](docs/deployment.md) and [docs/phase-reports](docs/phase-reports).
 To run it on its own every day (recent jobs, 10 applications a day, no repeats), see [docs/daily-autopilot.md](docs/daily-autopilot.md).
 
@@ -63,6 +66,8 @@ Browser smoke test against a running stack (mock jobs, no LLM):
 cd backend && uv run python ../e2e/dashboard_smoke.py --shots /tmp/shots
 # set CHROME_PATH to use an installed Chrome instead of Playwright's Chromium
 ```
+
+The same way, `e2e/easy_apply_e2e.py` runs Easy apply on a phone-sized screen.
 
 ## Browser extension
 
