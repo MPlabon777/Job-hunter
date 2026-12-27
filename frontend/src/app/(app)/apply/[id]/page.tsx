@@ -3,11 +3,11 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
-import { ResumePreview } from "@/components/documents";
+import { Downloads, ResumePreview } from "@/components/documents";
 import { AnswerTable, PreviewImage } from "@/components/filled-form";
 import { ErrorBox, Loading, Notice, PageHead } from "@/components/ui";
 import { useAction, useApi } from "@/components/useApi";
-import { api, download } from "@/lib/api";
+import { api } from "@/lib/api";
 import type { ApplicationAnswer, ApplicationDetail, CoverLetter, EasyApply, ResumeVersion } from "@/lib/types";
 
 const TABS = ["Answers", "Resume", "Cover letter"] as const;
@@ -69,9 +69,12 @@ export default function ReviewPage() {
         </div> : <Loading />)}
         {tab === "Resume" && (resume.data ? <>
           <ResumePreview version={resume.data} />
-          <div><button className="btn btn-s" onClick={() => void download(`/resume-versions/${resume.data!.id}/download`, `resume-${resume.data!.id}.docx`)}>Download .docx</button></div>
+          <div className="row gap-s"><Downloads path={`/resume-versions/${resume.data.id}/download`} name="resume" /></div>
         </> : <Loading />)}
-        {tab === "Cover letter" && (letter.data ? <div className="paper letter">{letter.data.content}</div> : <Loading />)}
+        {tab === "Cover letter" && (letter.data ? <>
+          <div className="paper letter">{letter.data.content}</div>
+          <div className="row gap-s"><Downloads path={`/cover-letters/${letter.data.id}/download`} name="cover-letter" /></div>
+        </> : <Loading />)}
         <ErrorBox error={answers.error ?? resume.error ?? letter.error} />
       </div>
       <div className="easy-bar">

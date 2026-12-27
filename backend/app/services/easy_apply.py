@@ -24,7 +24,7 @@ from app.automation.adapters.registry import can_submit_unattended
 from app.core.config import get_settings
 from app.core.errors import ConflictError, NotFoundError
 from app.db.enums import ApplicationStatus as S
-from app.db.enums import ApprovalStatus, AutomationMode, FactStatus
+from app.db.enums import ApprovalStatus, AutomationMode, FactStatus, UserJobStateValue
 from app.db.models import (
     Application,
     ApplicationEvent,
@@ -33,6 +33,7 @@ from app.db.models import (
     JobMatch,
     JobPosting,
     ProfileFact,
+    UserJobState,
     UserPreferences,
 )
 from app.schemas.easy_apply import (
@@ -43,7 +44,7 @@ from app.schemas.easy_apply import (
     Skipped,
     Stage,
 )
-from app.services import answer_profile
+from app.services import answer_profile, taste
 from app.services import applications as apps
 from app.sources.normalize import normalize_title
 
@@ -113,10 +114,35 @@ async def _open_jobs(session: AsyncSession, prefs: UserPreferences,
     return out
 
 
-async def _matches(session: AsyncSession, jobs: dict[uuid.UUID, str],
+async def _by_taste(session: AsyncSession, user_id: uuid.UUID,
+                    jobs: Sequence[uuid.UUID]) -> dict[uuid.UUID, list[str]]:
+    """The jobs, best first once the user's likes and dislikes count, each with the traits
+    it shares with jobs they liked."""
+    likes = await taste.load_taste(session, user_id)
+    if not likes.leans:
+        return {j: [] for j in jobs}
+    scores: dict[uuid.UUID, int] = {}
+    reasons: dict[uuid.UUID, list[str]] = {}
+    rows = await session.execute(
+        select(JobPosting, Company.name, func.max(JobMatch.score))
+        .join(JobMatch, JobMatch.job_posting_id == JobPosting.id)
+        .outerjoin(Company, Company.id == JobPosting.company_id)
+        .where(JobPosting.id.in_(jobs)).group_by(JobPosting.id, Company.name))
+    for job, company, score in rows:
+        shift, reasons[job.id] = likes.shift(taste.traits(job, company))
+        scores[job.id] = (score or 0) + shift
+    return {j: reasons[j] for j in sorted(jobs, key=lambda j: -scores.get(j, 0))
+            if j in reasons}
+
+
+async def _matches(session: AsyncSession, user_id: uuid.UUID, jobs: dict[uuid.UUID, str],
                    now: datetime) -> list[EasyMatch]:
     # One-tap jobs first; both groups keep their best-first order.
-    ordered = sorted(jobs, key=lambda j: by_hand_reason(jobs[j]) is not None)[:SHOWN]
+    reasons = await _by_taste(session, user_id, list(jobs))
+    ordered = sorted(reasons, key=lambda j: by_hand_reason(jobs[j]) is not None)[:SHOWN]
+    liked = set(await session.scalars(select(UserJobState.job_posting_id).where(
+        UserJobState.user_id == user_id, UserJobState.job_posting_id.in_(ordered),
+        UserJobState.state == UserJobStateValue.SHORTLISTED)))
     rows = await session.execute(
         select(JobPosting, Company.name, JobMatch.score, JobMatch.explanation)
         .join(JobMatch, JobMatch.job_posting_id == JobPosting.id)
@@ -131,7 +157,8 @@ async def _matches(session: AsyncSession, jobs: dict[uuid.UUID, str],
             salary_currency=job.salary_currency, freshness=freshness_band(job.posted_at, now),
             score=score, matched=_skills(why.get("confirmed_matches")),
             not_shown=list(why.get("not_evidenced_in_profile") or []),
-            one_tap=reason is None, by_hand_reason=reason, apply_url=jobs[job.id])
+            one_tap=reason is None, by_hand_reason=reason, apply_url=jobs[job.id],
+            liked=job.id in liked, like_reasons=reasons[job.id])
     return [found[j] for j in ordered if j in found]
 
 
@@ -220,7 +247,7 @@ async def overview(session: AsyncSession, user_id: uuid.UUID,
     now = now or datetime.now(UTC)
     prefs = await _prefs(session, user_id)
     jobs = await _open_jobs(session, prefs, now)
-    matches = await _matches(session, jobs, now)
+    matches = await _matches(session, user_id, jobs, now)
     verified = await session.scalar(select(func.count()).select_from(ProfileFact).where(
         ProfileFact.user_id == user_id, ProfileFact.status == FactStatus.VERIFIED))
     return EasyApplyOut(
@@ -231,7 +258,8 @@ async def overview(session: AsyncSession, user_id: uuid.UUID,
         live_submission_enabled=get_settings().live_submission_enabled,
         used_today=await auto_prepare.used_today(session, now),
         daily_limit=prefs.daily_application_limit, matches=matches,
-        more_matches=len(jobs) - len(matches), items=await _items(session, user_id, now))
+        more_matches=len(jobs) - len(matches), cover_letter_tone=prefs.cover_letter_tone,
+        items=await _items(session, user_id, now))
 
 
 def _check_switches(prefs: UserPreferences) -> None:

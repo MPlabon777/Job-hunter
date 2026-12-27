@@ -31,6 +31,8 @@ class EasyMatch(BaseModel):
     one_tap: bool  # False: the agents cannot fill this form, the user applies there
     by_hand_reason: str | None
     apply_url: str
+    liked: bool = False
+    like_reasons: list[str] = []  # traits shared with jobs the user liked, when it moved up
 
 
 class EasyItem(BaseModel):
@@ -55,6 +57,7 @@ class EasyApplyOut(BaseModel):
     daily_limit: int
     matches: list[EasyMatch]
     more_matches: int
+    cover_letter_tone: str
     items: list[EasyItem]
 
 

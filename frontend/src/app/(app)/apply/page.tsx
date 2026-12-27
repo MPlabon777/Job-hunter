@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { LikeButton, TonePicker } from "@/components/choices";
 import { InboxItem } from "@/components/questions";
 import { Badge, Card, Empty, ErrorBox, Loading, Notice, PageHead, ScoreBadge } from "@/components/ui";
 import { useAction, useApi } from "@/components/useApi";
@@ -51,6 +52,14 @@ export default function EasyApplyPage() {
   };
   const dismiss = async (m: EasyMatch) => {
     await action.run(() => api(`/jobs/${m.job_id}/state`, { method: "PATCH", body: { state: "dismissed" } }));
+    await page.reload();
+  };
+  const like = async (m: EasyMatch) => {
+    await action.run(() => api(`/jobs/${m.job_id}/state`, { method: "PATCH", body: { state: m.liked ? "new" : "shortlisted" } }));
+    await page.reload();
+  };
+  const setTone = async (tone: string) => {
+    await action.run(() => api("/preferences", { method: "PUT", body: { cover_letter_tone: tone } }));
     await page.reload();
   };
   const turnOn = async () => {
@@ -157,13 +166,17 @@ export default function EasyApplyPage() {
             <button className="btn btn-s" onClick={() => setPicked(new Set(top))}>Select top {top.length}</button>
           )}
         </div>
+        {d.matches.length > 0 && (
+          <label className="tone-pick">Cover letter tone
+            <TonePicker value={d.cover_letter_tone} disabled={action.busy} onChange={(t) => void setTone(t)} /></label>
+        )}
         {d.matches.length === 0 ? (
           <Card><Empty title="No new matches right now">
             Jobs show up here when they are recent and score above your minimum. <Link href="/preferences">Change what you are looking for</Link> or <Link href="/jobs">browse all jobs</Link>.
           </Empty></Card>
         ) : d.matches.map((m) => (
           <MatchCard key={m.job_id} m={m} picked={picked.has(m.job_id)} disabled={blocked || action.busy || left === 0}
-            onToggle={() => toggle(m.job_id)} onApply={() => void apply([m.job_id])} onDismiss={() => void dismiss(m)} />
+            onToggle={() => toggle(m.job_id)} onApply={() => void apply([m.job_id])} onDismiss={() => void dismiss(m)} onLike={() => void like(m)} />
         ))}
         {d.more_matches > 0 && <p className="small muted">{d.more_matches} more on the <Link href="/jobs">Jobs page</Link>.</p>}
         {left === 0 && d.matches.length > 0 && <p className="small muted">Today&apos;s limit of {d.daily_limit} is used up. <Link href="/automation">Change the limit</Link></p>}
@@ -201,9 +214,9 @@ function Item({ item, children }: { item: EasyItem; children: React.ReactNode })
   );
 }
 
-function MatchCard({ m, picked, disabled, onToggle, onApply, onDismiss }: {
+function MatchCard({ m, picked, disabled, onToggle, onApply, onDismiss, onLike }: {
   m: EasyMatch; picked: boolean; disabled: boolean;
-  onToggle: () => void; onApply: () => void; onDismiss: () => void;
+  onToggle: () => void; onApply: () => void; onDismiss: () => void; onLike: () => void;
 }) {
   const mode = humanize(m.remote_type);
   const stated = m.location?.toLowerCase().replace("on-site", "onsite").includes(mode.toLowerCase());
@@ -224,11 +237,13 @@ function MatchCard({ m, picked, disabled, onToggle, onApply, onDismiss }: {
         {m.matched.slice(0, 4).map((s) => <span key={s} className="tag tag-have">✓ {s}</span>)}
         {m.not_shown.slice(0, 2).map((s) => <span key={s} className="tag" title="Asked for, but not in your verified profile">{s}: not in your profile</span>)}
       </div>
+      {m.like_reasons.length > 0 && <p className="small muted">Moved up because you like {m.like_reasons.join(", ")}.</p>}
       {!m.one_tap && <p className="small muted">{m.by_hand_reason}</p>}
       <div className="row gap-s">
         {m.one_tap
           ? <button className="btn btn-primary" disabled={disabled} onClick={onApply} aria-label={`Apply to ${m.title} at ${m.company}`}>Apply</button>
           : <a className="btn" href={m.apply_url} target="_blank" rel="noopener noreferrer">Apply on their site ↗</a>}
+        <LikeButton liked={m.liked} name={`${m.title} at ${m.company}`} onClick={onLike} />
         <button className="btn btn-ghost" onClick={onDismiss} aria-label={`Not interested in ${m.title} at ${m.company}`}>Not interested</button>
       </div>
     </article>

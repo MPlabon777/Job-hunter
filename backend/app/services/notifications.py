@@ -33,6 +33,8 @@ from app.services.email import EmailSender, OutgoingEmail
 from app.services.push import TAGS, URGENT_TYPES, PushMessage, PushSender
 
 log = get_logger(__name__)
+# Interview reminders have a switch of their own, checked before they are created.
+ALWAYS_SENT = ("interview_soon",)
 EMAIL_WINDOW = timedelta(hours=24)  # undelivered notifications older than this are not emailed
 
 
@@ -77,7 +79,7 @@ async def deliver_email(session: AsyncSession, user_id: uuid.UUID, sender: Email
     if not cfg.email_enabled or user is None or not user.is_active:
         return 0
     notes = (await session.scalars(select(Notification).where(
-        Notification.sent_at.is_(None), Notification.type.in_(cfg.email_types),
+        Notification.sent_at.is_(None), Notification.type.in_([*cfg.email_types, *ALWAYS_SENT]),
         Notification.created_at >= now - EMAIL_WINDOW)
         .order_by(Notification.created_at).limit(50))).all()
     sent = 0
@@ -108,7 +110,7 @@ async def deliver_push(session: AsyncSession, user_id: uuid.UUID, sender: PushSe
         return 0
     cfg = settings_for(prefs)
     notes = (await session.scalars(select(Notification).where(
-        Notification.pushed_at.is_(None), Notification.type.in_(cfg.push_types),
+        Notification.pushed_at.is_(None), Notification.type.in_([*cfg.push_types, *ALWAYS_SENT]),
         Notification.created_at >= now - EMAIL_WINDOW)
         .order_by(Notification.created_at).limit(50))).all()
     base = get_settings().app_base_url.rstrip("/")

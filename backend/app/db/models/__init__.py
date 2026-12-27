@@ -7,6 +7,7 @@ from app.db.models.applications import (
     ApprovalRequest,
 )
 from app.db.models.documents import CoverLetter, Resume, ResumeVersion
+from app.db.models.interviews import Interview, InterviewPrep
 from app.db.models.jobs import (
     Company,
     JobAnalysis,
@@ -28,7 +29,8 @@ from app.db.models.users import (
 
 __all__ = [
     "AgentLog", "AgentRun", "AgentTask", "Application", "ApplicationAnswer", "ApplicationEvent",
-    "ApprovalRequest", "AuditEvent", "Company", "CoverLetter", "JobAnalysis", "JobMatch",
+    "ApprovalRequest", "AuditEvent", "Company", "CoverLetter", "Interview",
+    "InterviewPrep", "JobAnalysis", "JobMatch",
     "JobPosting", "JobSource", "Notification", "ProfileFact", "RefreshToken", "Resume",
     "ResumeVersion", "User", "UserJobState", "UserPreferences", "UserProfile",
     "UserVerifiedAnswer", "UserWatchlist",
@@ -40,4 +42,5 @@ USER_SCOPED_TABLES = [
     "resume_versions", "cover_letters", "user_job_states", "job_matches", "job_analyses",
     "applications", "application_events", "application_answers", "approval_requests",
     "agent_tasks", "agent_runs", "agent_logs", "notifications", "user_watchlist",
+    "interviews", "interview_preps",
 ]

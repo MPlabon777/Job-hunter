@@ -7,6 +7,8 @@ every submission needs the user's authorization.
 
 The quickest way to use it is **Easy apply**: pick jobs, tap Apply, check each filled form, tap
 Send. It works on a phone; see [docs/easy-apply.md](docs/easy-apply.md).
+Interviews, interview preparation, a resume score and pay pages are in
+[docs/career-tools.md](docs/career-tools.md).
 
 See [docs/architecture.md](docs/architecture.md), [docs/deployment.md](docs/deployment.md) and [docs/phase-reports](docs/phase-reports).
 To run it on its own every day (recent jobs, 10 applications a day, no repeats), see [docs/daily-autopilot.md](docs/daily-autopilot.md).

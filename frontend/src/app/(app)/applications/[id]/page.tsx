@@ -50,7 +50,9 @@ export default function ApplicationPage() {
   return (
     <>
       <PageHead title={a.job_title ?? "Application"} sub={<>{a.company} · <StatusBadge status={a.status} /></>}
-        actions={<Link className="btn btn-ghost" href={`/jobs/${a.job_posting_id}`}>View job</Link>} />
+        actions={<>
+          {["applied", "under_review", "interview", "offer"].includes(a.status) && <Link className="btn" href={`/interviews?application=${id}`}>Add interview</Link>}
+          <Link className="btn btn-ghost" href={`/jobs/${a.job_posting_id}`}>View job</Link></>} />
       <ErrorBox error={action.error} />
       {outcome && <Notice>{outcome}</Notice>}
       {pending && (

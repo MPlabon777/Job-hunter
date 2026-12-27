@@ -14,12 +14,13 @@ from app.schemas.profile import (
     FactCreate,
     FactOut,
     FactUpdate,
+    JobEntryIn,
     ProfileOut,
     ProfileUpdate,
     VerifiedAnswerIn,
     VerifiedAnswerOut,
 )
-from app.services import audit
+from app.services import audit, resume_score
 from app.services import facts as facts_service
 
 router = APIRouter(prefix="/profile", tags=["profile"])
@@ -79,6 +80,34 @@ async def add_fact(body: FactCreate, user: CurrentUser, session: SessionDep) -> 
     await session.commit()
     await session.refresh(fact)
     return FactOut.model_validate(fact)
+
+
+@router.post("/jobs", response_model=list[FactOut], status_code=status.HTTP_201_CREATED)
+async def add_job(body: JobEntryIn, user: CurrentUser, session: SessionDep) -> list[FactOut]:
+    """Add a past or current job by hand, with its lines, as verified facts."""
+    job = ProfileFact(id=uuid7(), user_id=user.id, kind=FactKind.JOB, payload={
+        "title": body.title, "company": body.company, "start": body.start, "end": body.end,
+        "current": body.end is None})
+    lines = [ProfileFact(id=uuid7(), user_id=user.id, kind=FactKind.BULLET, parent_id=job.id,
+                         payload={"text": text}, position=i)
+             for i, text in enumerate(body.bullets)]
+    for fact in (job, *lines):
+        fact.source_span = "Entered by the user"
+        facts_service.mark(fact, FactStatus.VERIFIED)
+        session.add(fact)
+        await session.flush()  # the lines point at the job
+    await audit.record(session, action="fact.create", user_id=user.id, target_type="fact",
+                       target_id=job.id, details={"kind": "job", "lines": len(lines)})
+    await session.commit()
+    for fact in (job, *lines):
+        await session.refresh(fact)
+    return [FactOut.model_validate(f) for f in (job, *lines)]
+
+
+@router.get("/score", response_model=resume_score.ResumeScore)
+async def score(user: CurrentUser, session: SessionDep) -> resume_score.ResumeScore:
+    """How strong the profile is as a resume, and what would raise it."""
+    return await resume_score.resume_score(session, user.id)
 
 
 @router.patch("/facts/{fact_id}", response_model=FactOut)

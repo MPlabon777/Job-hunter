@@ -44,7 +44,8 @@ class GenerateIn(BaseModel):
 
 
 class CoverLetterIn(GenerateIn):
-    tone: str = Field(default="professional", max_length=50)
+    tone: str | None = Field(default=None, max_length=50,
+                             description="The tone in your preferences when left out")
     max_words: int = Field(default=300, ge=120, le=600)
 
 

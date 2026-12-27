@@ -119,6 +119,11 @@ def owner_conn() -> Any:
         yield conn
 
 
+def act_as(conn: Any, user_id: str) -> None:
+    """Row-level security binds the owner role too: let this connection see one user's rows."""
+    conn.execute("SELECT set_config('app.user_id', %s, false)", (user_id,))
+
+
 @pytest.fixture
 def app_conn() -> Any:
     with psycopg.connect(APP_DSN, autocommit=True) as conn:

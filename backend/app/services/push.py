@@ -21,9 +21,9 @@ log = get_logger(__name__)
 
 # Notifications that mean "act now" ring the phone; the rest arrive quietly.
 URGENT_TYPES = {"manual_action_needed", "questions_needed", "approval_needed",
-                "submission_uncertain", "application_failed"}
+                "submission_uncertain", "application_failed", "interview_soon"}
 TAGS = {"applied": "white_check_mark", "digest": "clipboard", "new_matches": "mag",
-        "application_failed": "x", "test": "bell"}
+        "interview_soon": "calendar", "application_failed": "x", "test": "bell"}
 
 
 class PushUrlError(ValueError):

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { TonePicker } from "@/components/choices";
 import { Badge, Card, Empty, ErrorBox, Loading, Notice, PageHead } from "@/components/ui";
 import { useAction, useApi } from "@/components/useApi";
 import { api } from "@/lib/api";
@@ -31,6 +32,7 @@ const PUSH_TYPES: [string, string][] = [
 const DEFAULT_NOTE: NotificationSettings = {
   email_enabled: false, email_types: ["approval_needed", "applied", "submission_uncertain", "digest"], digest: "daily",
   push_types: ["applied", "application_failed", "approval_needed", "manual_action_needed", "questions_needed", "submission_uncertain", "digest"],
+  interview_reminders: true,
 };
 
 const WEIGHTS = ["skills", "experience", "responsibilities", "education", "location", "industry"];
@@ -124,7 +126,7 @@ export default function PreferencesPage() {
       min_match_score: Number(p.min_match_score), freshness_days: Number(p.freshness_days),
       us_jobs_only: p.us_jobs_only, require_posting_date: p.require_posting_date,
       excluded_title_words: toList(text.excluded_title_words ?? ""),
-      notification_settings: note,
+      notification_settings: note, cover_letter_tone: p.cover_letter_tone,
       score_weights: Object.fromEntries(WEIGHTS.map((k) => [k, Math.round((p.score_weights[k] / weightSum) * 1e6) / 1e6])),
     });
     // Rounding can leave the sum a hair off 1.0; put the remainder on skills.
@@ -166,6 +168,10 @@ export default function PreferencesPage() {
             <label>Skip titles containing<input placeholder="hardware, electrical, manufacturing" value={text.excluded_title_words ?? ""} onChange={(e) => setText({ ...text, excluded_title_words: e.target.value })} /></label>
           </div>
         </Card>
+        <Card title="Cover letters">
+          <label>Tone<TonePicker value={p.cover_letter_tone} onChange={(t) => setP({ ...p, cover_letter_tone: t })} /></label>
+          <p className="small muted">Used for every new letter, including Easy apply. The facts in it stay the same.</p>
+        </Card>
         <Card title="Scoring weights">
           <p className="small muted">How much each criterion counts. Values are normalized to 100%.</p>
           <div className="weights">
@@ -186,6 +192,7 @@ export default function PreferencesPage() {
               <option value="daily">Daily</option><option value="weekly">Weekly (Mondays)</option><option value="off">Off</option>
             </select></label>
             <label className="check"><input type="checkbox" checked={note.email_enabled} onChange={(e) => setNote({ ...note, email_enabled: e.target.checked })} /> Also send by email</label>
+            <label className="check"><input type="checkbox" checked={note.interview_reminders} onChange={(e) => setNote({ ...note, interview_reminders: e.target.checked })} /> Remind me the day before an interview</label>
             <fieldset disabled={!note.email_enabled}><legend>Email me about</legend>
               {EMAIL_TYPES.map(([k, label]) => (
                 <label key={k} className="check"><input type="checkbox" checked={note.email_types.includes(k)}

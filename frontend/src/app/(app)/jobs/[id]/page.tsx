@@ -20,6 +20,7 @@ export default function JobPage() {
   const letters = useApi<CoverLetter[]>(`/cover-letters?job_id=${id}`);
   const apps = useApi<Application[]>("/applications");
   const action = useAction();
+  const [tone, setTone] = useState("");
   const [force, setForce] = useState(false);
   const [result, setResult] = useState<PipelineResult | { status: string; application_id: string } | null>(null);
 
@@ -45,6 +46,7 @@ export default function JobPage() {
         sub={<>{[j.company, j.location, humanize(j.remote_type), humanize(j.employment_type)].filter(Boolean).join(" · ")}</>}
         actions={<>
           <a className="btn btn-ghost" href={j.canonical_url} target="_blank" rel="noopener noreferrer">Original posting ↗</a>
+          <Link className="btn" href={`/jobs/${id}/prep`}>Prepare for the interview</Link>
           {existing ? <Link className="btn" href={`/applications/${existing.id}`}>View application</Link> : null}
         </>} />
       <div className="row gap-s wrap">
@@ -94,7 +96,11 @@ export default function JobPage() {
 
       <Card title="Materials for this job" actions={<>
         <button className="btn btn-s" disabled={action.busy} onClick={() => void doAction(() => api(`/jobs/${id}/resume-versions`, { body: {} }), [resumes.reload])}>New resume version</button>
-        <button className="btn btn-s" disabled={action.busy} onClick={() => void doAction(() => api(`/jobs/${id}/cover-letters`, { body: {} }), [letters.reload])}>New cover letter</button>
+        <button className="btn btn-s" disabled={action.busy} onClick={() => void doAction(() => api(`/jobs/${id}/cover-letters`, { body: { tone: tone || null } }), [letters.reload])}>New cover letter</button>
+        <select className="w-m" aria-label="Tone of the new letter" value={tone} onChange={(e) => setTone(e.target.value)}>
+          <option value="">My usual tone</option><option value="informal">Informal</option>
+          <option value="neutral">Neutral</option><option value="formal">Formal</option>
+        </select>
       </>}>
         {!resumes.data?.length && !letters.data?.length && <Empty title="No documents yet" />}
         {resumes.data && resumes.data.length > 1 && <p className="small muted">{resumes.data.length} resume versions; showing the newest.</p>}

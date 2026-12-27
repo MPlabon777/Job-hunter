@@ -4,7 +4,7 @@ original resume, and documents start as drafts until the user approves them."""
 
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Response, status
 from sqlalchemy import select
@@ -19,6 +19,7 @@ from app.core.errors import ConflictError, NotFoundError, ValidationFailed
 from app.core.ids import uuid7
 from app.db.enums import DocumentStatus
 from app.db.models import CoverLetter, JobAnalysis, JobMatch, JobPosting, ResumeVersion
+from app.documents.pdf import letter_html, resume_html, to_pdf
 from app.documents.render import contact_line, render_letter_docx
 from app.schemas.agents import (
     AnalysisOut,
@@ -147,8 +148,11 @@ async def decide_resume_version(version_id: uuid.UUID, body: DocumentDecision,
 
 @router.get("/resume-versions/{version_id}/download")
 async def download_resume_version(version_id: uuid.UUID, user: CurrentUser,
-                                  session: SessionDep, storage: StorageDep) -> Response:
+                                  session: SessionDep, storage: StorageDep,
+                                  format: Literal["docx", "pdf"] = "docx") -> Response:
     row = await _resume_version(session, user.id, version_id)
+    if format == "pdf":
+        return _pdf(await to_pdf(resume_html(row.content)), f"resume-{row.id}.pdf")
     return await _download(storage, row.storage_key, f"resume-{row.id}.docx")
 
 
@@ -228,8 +232,14 @@ async def decide_cover_letter(letter_id: uuid.UUID, body: DocumentDecision,
 
 @router.get("/cover-letters/{letter_id}/download")
 async def download_cover_letter(letter_id: uuid.UUID, user: CurrentUser,
-                                session: SessionDep, storage: StorageDep) -> Response:
+                                session: SessionDep, storage: StorageDep,
+                                format: Literal["docx", "pdf"] = "docx") -> Response:
     row = await _cover_letter(session, user.id, letter_id)
+    if format == "pdf":
+        me = await load_profile(session, user.id)
+        return _pdf(await to_pdf(letter_html(row.content, me.name, contact_line(
+            me.location, me.phone, me.contact_email, me.linkedin_url, me.portfolio_url))),
+            f"cover-letter-{row.id}.pdf")
     return await _download(storage, row.storage_key, f"cover-letter-{row.id}.docx")
 
 
@@ -238,6 +248,11 @@ def _decide(row: Any, body: DocumentDecision) -> None:
         raise ConflictError(f"This document is already {row.status}")
     row.status = DocumentStatus.APPROVED if body.approved else DocumentStatus.REJECTED
     row.decided_at = datetime.now(UTC)
+
+
+def _pdf(data: bytes, filename: str) -> Response:
+    return Response(content=data, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 async def _download(storage: Storage, key: str | None, filename: str) -> Response:
