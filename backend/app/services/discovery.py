@@ -25,6 +25,9 @@ from app.sources.titles import expand_titles
 
 log = get_logger(__name__)
 ATS_SOURCES = {"greenhouse", "lever", "ashby", "smartrecruiters", "workable"}
+# Matching jobs stay on the user's list this long after they were posted. The autopilot keeps to
+# the user's own, shorter window (auto_prepare.match_query); older ones are only for browsing.
+SHOWN_FOR = timedelta(days=30)
 
 
 class DiscoverySummary(BaseModel):
@@ -69,6 +72,7 @@ async def run_discovery(
     run = AgentRun(id=uuid7(), user_id=user_id, agent="search", status=TaskStatus.RUNNING,
                    started_at=now)
     session.add(run)
+    await session.commit()  # so the page can show that a search is running
     summary = DiscoverySummary(run_id=run.id, status="running")
 
     prefs = await session.get(UserPreferences, user_id)
@@ -131,7 +135,7 @@ async def _store(
     summary: DiscoverySummary,
 ) -> dict[str, int]:
     source = await job_store.get_source(session, kind)
-    stats = {"seen": 0, "new": 0, "duplicates": 0, "relevant": 0, "closed": 0}
+    stats = {"seen": 0, "new": 0, "duplicates": 0, "relevant": 0, "older": 0, "closed": 0}
     complete_company_ids: list[uuid.UUID] = []
     for job in result.jobs:
         outcome = await job_store.upsert_job(session, job, source, now)
@@ -148,8 +152,8 @@ async def _store(
             reason = "title_not_targeted"
         elif normalize_company(job.company_name) in excluded:
             reason = "company_excluded"
-        elif job.posted_at is not None and job.posted_at < cutoff:
-            reason = "older_than_freshness_window"
+        elif job.posted_at is not None and job.posted_at < now - SHOWN_FOR:
+            reason = "too_old_to_show"
         if reason:
             summary.skipped_reasons[reason] = summary.skipped_reasons.get(reason, 0) + 1
             continue
@@ -157,8 +161,11 @@ async def _store(
         if state is None:
             session.add(UserJobState(user_id=user_id, job_posting_id=outcome.posting.id,
                                      state=UserJobStateValue.NEW))
-            stats["relevant"] += 1
-            summary.relevant_job_ids.append(outcome.posting.id)
+            if job.posted_at is not None and job.posted_at < cutoff:
+                stats["older"] += 1
+            else:
+                stats["relevant"] += 1
+                summary.relevant_job_ids.append(outcome.posting.id)
     stats["closed"] = await job_store.close_missing(
         session, source, list(set(complete_company_ids)), now
     )

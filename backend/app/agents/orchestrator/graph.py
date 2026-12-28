@@ -60,6 +60,7 @@ from app.services.storage import Storage
 
 log = get_logger(__name__)
 ACTOR = "orchestrator"
+PROMISES = (apps.CHECK_FIRST, apps.CHECK_DOCUMENTS)
 
 
 class PipelineState(TypedDict, total=False):
@@ -238,7 +239,9 @@ async def cover_letter(state: PipelineState, config: RunnableConfig) -> dict[str
         session.add(approval)
         job = await session.get(JobPosting, app.job_posting_id)
         company = await session.get(Company, job.company_id) if job and job.company_id else None
-        if not state.get("easy_apply") and not await _auto_documents(session, user_id):
+        if not state.get("easy_apply") and (
+                await apps.promised(session, app.id, *PROMISES)
+                or not await _auto_documents(session, user_id)):
             notify(session, user_id, "approval_needed",
                    f"Review documents: {job.title if job else 'job'}"
                    + (f" at {company.name}" if company else ""),
@@ -253,7 +256,9 @@ async def document_approval(state: PipelineState, config: RunnableConfig) -> dic
     # skips the interrupt. The check is a read, so re-running this node on resume is safe;
     # otherwise interrupt() comes first, since LangGraph re-runs the node from the top.
     async with _UserSession(_deps(config), state["user_id"]) as session:
-        auto = await _auto_documents(session, uuid.UUID(state["user_id"]))
+        auto = (await _auto_documents(session, uuid.UUID(state["user_id"]))
+                and not await apps.promised(
+                    session, uuid.UUID(state["application_id"]), *PROMISES))
     if auto:
         decision: dict[str, Any] = {"approved": True, "reason": "automatic approval policy"}
     elif state.get("easy_apply"):

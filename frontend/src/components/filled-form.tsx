@@ -19,7 +19,7 @@ export function AnswerTable({ answers }: { answers: ApplicationAnswer[] }) {
         {answers.map((x) => (
           <tr key={x.id}>
             <td>{x.field_label}</td>
-            <td>{x.field_type === "file" ? <Badge tone="info">{x.answer?.split(":")[0].replace("_", " ")}</Badge> : <span className="prewrap">{(x.answer ?? "").slice(0, 300)}</span>}
+            <td>{x.field_type === "file" ? <Badge tone="info">{x.answer?.split(":")[0].replace("_", " ")}</Badge> : <span className="prewrap">{x.answer}</span>}
               {x.sensitive && <>{" "}<Badge tone="ok">sensitive</Badge></>}</td>
             <td className="muted small">{SOURCE[x.source] ?? x.source}</td>
           </tr>

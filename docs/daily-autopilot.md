@@ -117,7 +117,7 @@ ats_families.py`). None has yet submitted to a real employer: watch the first li
 
 The search finds Greenhouse, Lever, Ashby, SmartRecruiters and Workable jobs for the companies on your watchlist, and Adzuna
 jobs when Adzuna keys are set. Adzuna listings link to Adzuna, not to the employer's form,
-so the autopilot does not prepare them; open them from the Jobs page and apply with the
+so the autopilot does not prepare them; open them from the job list and apply with the
 extension. Jobs on the other systems reach the autopilot when you import them with the
 extension.
 

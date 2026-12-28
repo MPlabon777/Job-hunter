@@ -7,7 +7,7 @@ async def test_notifications_and_summary(client: httpx.AsyncClient) -> None:
     auth = await ready_user(client)
     h = auth["headers"]
     notes = (await client.get("/api/v1/notifications", headers=h)).json()
-    assert notes and notes[0]["type"] == "new_matches" and notes[0]["link"] == "/jobs?sort=score"
+    assert notes and notes[0]["type"] == "new_matches" and notes[0]["link"] == "/"
     job = auth["jobs"]["Senior SDET"]
     app = (await client.post(f"/api/v1/jobs/{job['id']}/applications", headers=h,
                              json={"use_llm": False})).json()["application"]

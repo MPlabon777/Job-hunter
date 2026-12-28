@@ -142,14 +142,18 @@ def host_allowed(url: str) -> bool:
 async def _needs_review(session: AsyncSession, app: Application,
                         prefs: UserPreferences | None) -> bool:
     """True when the current documents were approved by pressing Apply, so the user has not
-    seen them, and automatic document approval does not cover them either."""
-    if prefs and prefs.automation_mode == AutomationMode.AUTONOMOUS \
-            and prefs.auto_approve_documents:
-        return False
+    seen them, and automatic document approval does not cover them either. Also when they
+    asked to check this one first."""
+    if await apps.promised(session, app.id, apps.CHECK_FIRST):
+        return True
     latest = await session.scalar(
         select(ApprovalRequest).where(ApprovalRequest.application_id == app.id,
                                       ApprovalRequest.kind == "documents")
         .order_by(ApprovalRequest.created_at.desc(), ApprovalRequest.id.desc()).limit(1))
+    if prefs and prefs.automation_mode == AutomationMode.AUTONOMOUS \
+            and prefs.auto_approve_documents \
+            and not await apps.promised(session, app.id, apps.CHECK_DOCUMENTS):
+        return False
     return bool(latest and latest.payload_snapshot.get(EASY_APPLY))
 
 

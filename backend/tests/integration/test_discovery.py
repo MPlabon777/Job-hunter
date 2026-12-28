@@ -36,16 +36,18 @@ async def test_discovery_with_mock_source(client: httpx.AsyncClient) -> None:
     summary = await _run(auth["user_id"], {"mock": MockAdapter("http://mock-ats.test", now=NOW)})
     assert summary.status == "succeeded"
     assert summary.jobs_seen == 10 and summary.jobs_new == 10
-    # Account exec and staff SWE are off-target; Proseware's QA role is 16 days old.
-    assert summary.skipped_reasons == {"title_not_targeted": 2, "older_than_freshness_window": 1}
+    # Account exec and staff SWE are off-target. Proseware's QA role is 16 days old: past the
+    # 7-day limit, so it is listed to browse and not counted as new for the user.
+    assert summary.skipped_reasons == {"title_not_targeted": 2}
+    assert summary.sources["mock"]["older"] == 1
     assert summary.relevant_new_for_user == 7
 
     jobs = (await client.get("/api/v1/jobs", headers=auth["headers"])).json()
-    assert len(jobs) == 7
+    assert len(jobs) == 8
     assert [j["posted_at"] for j in jobs] == sorted((j["posted_at"] for j in jobs), reverse=True)
     assert all(j["source"] == "mock" and j["discovered_at"] for j in jobs)
     titles = {j["title"] for j in jobs}
-    assert "Account Executive" not in titles and "Senior QA Engineer" not in titles
+    assert "Account Executive" not in titles and "Senior QA Engineer" in titles
 
     second = await _run(auth["user_id"], {"mock": MockAdapter("http://mock-ats.test", now=NOW)},
                         now=NOW + timedelta(minutes=45))

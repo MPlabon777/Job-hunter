@@ -5,7 +5,7 @@ coordinates search, filtering, research, resume, cover letter, application, trac
 notification agents. The user stays in control: live submission is off by default, and
 every submission needs the user's authorization.
 
-The quickest way to use it is **Easy apply**: pick jobs, tap Apply, check each filled form, tap
+Open it and the first page is your job list: pick jobs, tap Apply, check each filled form, tap
 Send. It works on a phone; see [docs/easy-apply.md](docs/easy-apply.md).
 Interviews, interview preparation, a resume score and pay pages are in
 [docs/career-tools.md](docs/career-tools.md).

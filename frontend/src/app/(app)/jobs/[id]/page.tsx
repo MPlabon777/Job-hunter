@@ -1,15 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
+import { useApply, useEasy } from "@/components/applying";
 import { CoverLetterCard, ResumeVersionCard } from "@/components/documents";
+import { JobPanel } from "@/components/job-panel";
 import { MatchExplanation } from "@/components/match";
 import { Badge, Card, Empty, ErrorBox, Loading, Notice, PageHead, ScoreBadge, StatusBadge } from "@/components/ui";
 import { useAction, useApi } from "@/components/useApi";
 import { api } from "@/lib/api";
 import { FRESHNESS, humanize, salary, timeAgo } from "@/lib/format";
-import type { Analysis, Application, CoverLetter, JobDetail, Match, PipelineResult, ResumeVersion } from "@/lib/types";
+import type { Analysis, Application, CoverLetter, Feed, JobDetail, Match, PipelineResult, ResumeVersion } from "@/lib/types";
 
 export default function JobPage() {
   const { id } = useParams<{ id: string }>();
@@ -19,6 +21,9 @@ export default function JobPage() {
   const resumes = useApi<ResumeVersion[]>(`/resume-versions?job_id=${id}`);
   const letters = useApi<CoverLetter[]>(`/cover-letters?job_id=${id}`);
   const apps = useApi<Application[]>("/applications");
+  const router = useRouter();
+  const feed = useApi<Feed>("/easy-apply/jobs");
+  const easy = useEasy();
   const action = useAction();
   const [tone, setTone] = useState("");
   const [force, setForce] = useState(false);
@@ -26,6 +31,14 @@ export default function JobPage() {
 
   const existing = apps.data?.find((a) => a.job_posting_id === id);
   const j = job.data;
+  // On the job list: open, not applied to and not dismissed.
+  const listed = feed.data?.jobs.find((x) => x.job_id === id);
+  const { apply, busy, notices } = useApply(easy, () => (j ? `${j.title} at ${j.company}` : "this job"),
+    async () => { await Promise.all([feed.reload(), apps.reload()]); });
+  const setState = async (state: string) => {
+    await action.run(() => api(`/jobs/${id}/state`, { method: "PATCH", body: { state } }));
+    if (state === "dismissed") router.push("/"); else await feed.reload();
+  };
   if (job.error) return <ErrorBox error={job.error} />;
   if (!j) return <Loading />;
 
@@ -42,11 +55,18 @@ export default function JobPage() {
 
   return (
     <>
+      <Link href="/" className="small">← All jobs</Link>
+      {notices}
+      {listed ? (
+        <JobPanel job={listed} sendsUnseen={easy.data?.sends_unseen ?? false} busy={busy || !easy.data}
+          onApply={(first) => void apply([id], first || listed.outside.length ? [id] : [])} onLike={() => void setState(listed.liked ? "new" : "shortlisted")}
+          onDismiss={() => void setState("dismissed")}
+          onChanged={async () => { await Promise.all([feed.reload(), apps.reload()]); }} />
+      ) : (feed.loading && !feed.data) ? <Loading /> : <>
       <PageHead title={j.title}
         sub={<>{[j.company, j.location, humanize(j.remote_type), humanize(j.employment_type)].filter(Boolean).join(" · ")}</>}
         actions={<>
           <a className="btn btn-ghost" href={j.canonical_url} target="_blank" rel="noopener noreferrer">Original posting ↗</a>
-          <Link className="btn" href={`/jobs/${id}/prep`}>Prepare for the interview</Link>
           {existing ? <Link className="btn" href={`/applications/${existing.id}`}>View application</Link> : null}
         </>} />
       <div className="row gap-s wrap">
@@ -57,12 +77,18 @@ export default function JobPage() {
         <span className="muted small">Source: {j.source} · discovered {timeAgo(j.discovered_at)}</span>
         {j.attribution && <span className="muted small">{j.attribution}</span>}
       </div>
+      </>}
       <ErrorBox error={action.error} />
+
+      <details className="more-tools">
+      <summary>More about this job: score details, analysis, documents, interview preparation</summary>
+      <div className="stack-l">
+      <div><Link className="btn" href={`/jobs/${id}/prep`}>Prepare for the interview</Link></div>
 
       <Card title="Prepare an application" actions={existing && <StatusBadge status={existing.status} />}>
         <p className="muted small">
           The orchestrator scores this job, analyzes it, drafts a tailored resume and cover letter from your
-          verified facts, then stops for your approval. It never submits anything from here.
+          verified facts, then stops for your approval, unless you turned on automatic approval. You can also prepare a job your rules leave out; that one is never sent without your check.
         </p>
         <div className="row gap-s wrap">
           <button className="btn btn-primary" disabled={action.busy} onClick={() => void prepare()}>
@@ -107,13 +133,15 @@ export default function JobPage() {
       </Card>
       {resumes.data?.[0] && <ResumeVersionCard version={resumes.data[0]} onChange={() => void resumes.reload()} />}
       {letters.data?.[0] && <CoverLetterCard letter={letters.data[0]} onChange={() => void letters.reload()} />}
+      </div>
+      </details>
 
-      <Card title="Description">
+      {!listed && <Card title="Description">
         {j.experience_requirements && <p><strong>Experience:</strong> {j.experience_requirements}</p>}
         <div className="tags">{j.required_skills.map((s) => <span className="tag" key={s}>{s}</span>)}</div>
         <div className="prewrap">{j.description_text}</div>
         {j.duplicates.length > 0 && <p className="small muted">Also listed on: {j.duplicates.map((d) => d.source).join(", ")}</p>}
-      </Card>
+      </Card>}
     </>
   );
 }

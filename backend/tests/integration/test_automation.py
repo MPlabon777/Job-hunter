@@ -89,8 +89,9 @@ async def test_auto_prepare_respects_opt_in_mode_and_limits(client: httpx.AsyncC
     await _set_automation(client, h, auto_prepare_applications=True, max_auto_prepare_per_run=2)
     chosen = await picks()
     assert len(chosen) == 2
-    jobs = (await client.get("/api/v1/jobs?sort=score", headers=h)).json()
-    best = [j["id"] for j in jobs if (j["match_score"] or 0) >= 40]
+    # The best two of the jobs inside the rules; the 16-day-old one is listed, never picked.
+    jobs = (await client.get("/api/v1/easy-apply", headers=h)).json()["matches"]
+    best = [j["job_id"] for j in jobs]
     assert [str(c) for c in chosen] == best[:2]
 
     # A dismissed job is never picked; one that already has an application is skipped.

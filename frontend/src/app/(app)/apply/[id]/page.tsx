@@ -31,7 +31,7 @@ export default function ReviewPage() {
     return (
       <>
         <PageHead title={a.job_title ?? "Application"} sub={a.company} />
-        <Notice>This application is not waiting to be sent. <Link href={`/applications/${id}`}>See where it stands</Link> or <Link href="/apply">go back to Easy apply</Link>.</Notice>
+        <Notice>This application is not waiting to be sent. <Link href={`/applications/${id}`}>See where it stands</Link> or <Link href="/applications">go back to Applications</Link>.</Notice>
       </>
     );
   }
@@ -41,19 +41,21 @@ export default function ReviewPage() {
   const next = async () => {
     const d = await api<EasyApply>("/easy-apply").catch(() => null);
     const following = d?.items.find((i) => i.stage === "review" && i.application_id !== id);
-    router.push(following ? `/apply/${following.application_id}` : "/apply");
+    router.push(following ? `/apply/${following.application_id}` : "/applications");
   };
   const finish = async (fn: () => Promise<unknown>) => {
     if (await action.run(fn) !== undefined) await next();
     else await app.reload();
   };
   const send = () => finish(() => api(`/easy-apply/${id}/send`, { body: { preview_hash: preview.snapshot_hash } }));
+  const unpause = async () => {
+    if (await action.run(() => api("/automation/resume", { method: "POST" })) !== undefined) window.dispatchEvent(new Event("automation-changed"));
+  };
   const skip = () => finish(() => api(`/easy-apply/${id}/skip`, { method: "POST" }));
 
   return (
     <div className="easy">
       <PageHead title={a.job_title ?? "Application"} sub={<>{a.company} · <Link href={`/jobs/${a.job_posting_id}`}>View job</Link></>} />
-      <ErrorBox error={action.error} />
       <Notice>The form is filled in on {hostOf(preview.payload_snapshot.url)}. Nothing has been submitted yet.</Notice>
       <div className="tabs" role="tablist">
         {TABS.map((t) => (
@@ -78,6 +80,9 @@ export default function ReviewPage() {
         <ErrorBox error={answers.error ?? resume.error ?? letter.error} />
       </div>
       <div className="easy-bar">
+        {/* Next to the button, where it is seen; the top of the page may be far away. */}
+        {action.error && <div className="easy-bar-error"><ErrorBox error={action.error} />
+          {action.error.includes("paused") && <button className="btn btn-s" onClick={() => void unpause()}>Resume automation</button>}</div>}
         <button className="btn btn-ghost" disabled={action.busy} onClick={() => void skip()}>Skip job</button>
         <button className="btn btn-primary btn-big" disabled={action.busy || !answers.data || !resume.data} onClick={() => void send()}>
           {action.busy ? "Working…" : "Send application"}</button>

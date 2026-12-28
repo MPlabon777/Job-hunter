@@ -133,7 +133,7 @@ export default function PreferencesPage() {
     const w = body.score_weights as Record<string, number>;
     w.skills = Math.round((w.skills + 1 - WEIGHTS.reduce((s, k) => s + w[k], 0)) * 1e6) / 1e6;
     const r = await action.run(() => api<Preferences>("/preferences", { method: "PUT", body }));
-    if (r) { prefs.setData(r); setSaved(true); setTimeout(() => setSaved(false), 2500); }
+    if (r) { prefs.setData(r); setSaved(true); setTimeout(() => setSaved(false), 15_000); }
   };
 
   return (
@@ -209,7 +209,7 @@ export default function PreferencesPage() {
         </Card>
         <ErrorBox error={action.error} />
         <div className="row gap-s"><button className="btn btn-primary" disabled={action.busy || weightSum === 0}>Save preferences</button>
-          {saved && <span className="muted small">Saved. New searches use these settings.</span>}</div>
+          {saved && <span role="status"><strong>Saved.</strong> <a href="/">See your jobs</a></span>}</div>
       </form>
       <PhoneAlerts />
       <Watchlist />
@@ -251,7 +251,7 @@ function Watchlist() {
       <form className="row gap-s wrap" onSubmit={add}>
         <input required placeholder="Company name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         <select value={form.ats_type} aria-label="Board type" onChange={(e) => setForm({ ...form, ats_type: e.target.value })}>
-          <option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="ashby">Ashby</option><option value="smartrecruiters">SmartRecruiters</option>
+          <option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="ashby">Ashby</option><option value="smartrecruiters">SmartRecruiters</option><option value="workable">Workable</option>
         </select>
         <input required pattern="[A-Za-z0-9_-]{1,100}" placeholder="Board token (from the board URL)" value={form.board_token} onChange={(e) => setForm({ ...form, board_token: e.target.value })} />
         <button className="btn btn-s">Add</button>

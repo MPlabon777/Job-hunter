@@ -212,7 +212,16 @@ export interface EasyApply {
   matches: EasyMatch[]; more_matches: number; items: EasyItem[];
   cover_letter_tone: Tone;
 }
-export interface EasyStarted { started: string[]; skipped: { job_id: string; reason: string }[] }
+export interface EasyStarted { started: string[]; review_first: string[]; skipped: { job_id: string; reason: string }[] }
+export interface FeedJob extends EasyMatch {
+  posted_at: string | null; discovered_at: string; employment_type: string | null;
+  company_id: string | null; source: string; attribution: string | null;
+  outside: string[];  // the user's rules this job misses
+}
+export interface Feed {
+  jobs: FeedJob[]; more: number; shown_for_days: number; titles: string[];
+  last_search: { at: string; running: boolean; seen: number; new: number; errors: number } | null;
+}
 
 export interface Interview {
   id: string; application_id: string; job_id: string; job_title: string; company: string | null;

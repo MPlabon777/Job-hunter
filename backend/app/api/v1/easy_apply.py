@@ -16,8 +16,14 @@ from app.api.deps import (
 )
 from app.core.config import get_settings
 from app.core.logging import get_logger
-from app.schemas.easy_apply import EasyApplyIn, EasyApplyOut, EasyApplyStarted, SendIn
-from app.services import audit
+from app.schemas.easy_apply import (
+    EasyApplyIn,
+    EasyApplyOut,
+    EasyApplyStarted,
+    FeedOut,
+    SendIn,
+)
+from app.services import audit, feed
 from app.services import easy_apply as service
 
 router = APIRouter(prefix="/easy-apply", tags=["easy-apply"])
@@ -52,6 +58,29 @@ async def get_overview(user: CurrentUser, session: SessionDep) -> EasyApplyOut:
     return await service.overview(session, user.id)
 
 
+@router.get("/jobs", response_model=FeedOut)
+async def get_jobs(user: CurrentUser, session: SessionDep, llm: LLMDep,
+                   company_id: uuid.UUID | None = None, hidden: bool = False) -> FeedOut:
+    """Every open job found for the user, the ones inside their rules first. The rest say
+    which rule they miss. `hidden` lists the ones marked not interested instead."""
+    user_id = user.id
+    if await feed.refresh_scores(session, user_id, llm):
+        await session.commit()
+    return await feed.jobs(session, user_id, company_id=company_id, hidden=hidden)
+
+
+@router.post("/jobs/{job_id}/applied", response_model=dict[str, str])
+async def applied_by_hand(job_id: uuid.UUID, user: CurrentUser, session: SessionDep
+                          ) -> dict[str, str]:
+    """The user applied on the employer's site themselves: track it, and never offer it again."""
+    app = await service.applied_by_hand(session, user.id, job_id)
+    await audit.record(session, action="application.status_set", user_id=user.id,
+                       target_type="application", target_id=app.id,
+                       details={"status": app.status.value, "via": "dashboard"})
+    await session.commit()
+    return {"application_id": str(app.id)}
+
+
 @router.post("", response_model=EasyApplyStarted, status_code=status.HTTP_202_ACCEPTED)
 async def apply(
     body: EasyApplyIn, user: CurrentUser, session: SessionDep, background: BackgroundTasks,
@@ -59,10 +88,12 @@ async def apply(
 ) -> EasyApplyStarted:
     """Tailor documents and fill the form for each job, in the background. Unless automatic
     document approval is on in autonomous mode, each one then waits for Send."""
-    result = await service.claim(session, user.id, body.job_ids)
+    result = await service.claim(session, user.id, body.job_ids,
+                                 review_first=body.job_ids if body.review_first else body.check)
     if result.started:
         await audit.record(session, action="easy_apply.start", user_id=user.id,
-                           details={"job_ids": [str(j) for j in result.started]})
+                           details={"job_ids": [str(j) for j in result.started],
+                                    "review_first": [str(j) for j in result.review_first]})
     user_id = user.id
     await session.commit()
     if get_settings().celery_eager:

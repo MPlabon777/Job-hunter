@@ -81,10 +81,14 @@ async def prepare_application(
     stop for the user's approval. Never submits anything."""
     if await session.get(JobPosting, job_id) is None:
         raise NotFoundError("Job not found")
+    app = await apps.get_or_create(session, user.id, job_id, "user")
+    # It skips the user's rules, so nothing goes out unseen. One already sent is left alone.
+    if body.force and app.status not in apps.NOT_RESTARTABLE:
+        await session.flush()
+        apps.note(session, app, "user", {apps.CHECK_DOCUMENTS: True})
     if not get_settings().celery_eager:
         from app.workers.tasks import prepare_application as task
 
-        app = await apps.get_or_create(session, user.id, job_id, "user")
         await session.commit()
         queued = task.delay(str(user.id), str(job_id), body.use_llm, body.force)
         return {"status": "queued", "application_id": str(app.id), "task_id": queued.id}

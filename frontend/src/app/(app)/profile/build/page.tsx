@@ -43,7 +43,7 @@ export default function BuildPage() {
       <Card title="Make the resume" className="card-highlight">
         <ErrorBox error={action.error} />
         {resume ? (
-          <Notice>Your resume is ready and Easy apply will tailor it to each job. <Link href="/apply">Find jobs to apply to</Link>
+          <Notice>Your resume is ready and will be tailored to each job you apply to. <Link href="/">Find jobs to apply to</Link>
             <div><button className="btn btn-s" onClick={() => void action.run(() => download(`/resumes/${resume.id}/download`, "resume.docx"))}>Download it</button></div></Notice>
         ) : <>
           <p className="small muted">{ready ? "You can come back and add more at any time." : "Add your name and at least one job first."}</p>

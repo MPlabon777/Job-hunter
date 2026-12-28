@@ -10,8 +10,8 @@ pages. The code, wording and design here are Job-Hunter's own.
 | Start from LinkedIn | LinkedIn's own **Save to PDF**, uploaded as a resume. The app never signs in to LinkedIn |
 | Build a resume from nothing | **New:** Profile & resume, "Add a job or skills" |
 | Score your resume | **New:** score out of 100, with the changes that would raise it most |
-| Ranked matches every day | Already there: Jobs, Easy apply, daily autopilot |
-| Matches that learn from likes | **New:** likes and dismissals move a job by at most 10 points on Easy apply. The autopilot's own order does not change |
+| Ranked matches every day | Already there: the job list, daily autopilot |
+| Matches that learn from likes | **New:** likes and dismissals move a job by at most 10 points on the job list. The autopilot's own order does not change |
 | Filter jobs | **Extended:** location, job type, level and minimum pay, remembered on the device |
 | Apply with a check, or on autopilot | Already there: assisted and autonomous modes |
 | Resume and cover letter for each job | Already there |
