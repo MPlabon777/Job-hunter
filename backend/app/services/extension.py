@@ -114,6 +114,7 @@ def url_candidates(page_url: str) -> list[str]:
 GREENHOUSE_PATH = re.compile(r"^/(?:embed/job_app/?)?([A-Za-z0-9_-]+)/jobs/(\d+)(?:[/?#]|$)")
 LEVER_PATH = re.compile(r"^/([A-Za-z0-9_.-]+)/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-"
                         r"[0-9a-f]{12})(?:/|$)", re.I)
+WORKABLE_PATH = re.compile(r"^(?:/[^/]+)?/j/([0-9A-F]{6,})(?:/|$)", re.I)
 SMARTRECRUITERS_PATH = re.compile(r"^/[^/]+/(\d{6,})(?:-[^/]*)?(?:/|$)")
 
 
@@ -139,6 +140,10 @@ def ats_job_ref(page_url: str) -> tuple[str, str] | None:
         m = LEVER_PATH.match(parts.path)  # same shape: /{board}/{uuid}
         if m:
             return "ashby", m.group(2).lower()
+    if host == "apply.workable.com":
+        m = WORKABLE_PATH.match(parts.path)  # /{account}/j/{code}/ or /j/{code}
+        if m:
+            return "workable", m.group(1).upper()
     if host == "jobs.smartrecruiters.com":
         m = SMARTRECRUITERS_PATH.match(parts.path)  # /{company}/{posting id}-{slug}
         if m:

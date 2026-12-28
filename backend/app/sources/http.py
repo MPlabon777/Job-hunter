@@ -53,10 +53,17 @@ class SourceHttp:
         )
 
     async def get_json(self, url: str, params: Mapping[str, Any] | None = None) -> Any:
+        return await self._json("GET", url, params=params)
+
+    async def post_json(self, url: str, body: Mapping[str, Any],
+                        headers: Mapping[str, str] | None = None) -> Any:
+        return await self._json("POST", url, json=body, headers=headers)
+
+    async def _json(self, method: str, url: str, **kwargs: Any) -> Any:
         for attempt in range(1, self.max_attempts + 1):
             await self.limiter.wait()
             try:
-                response = await self.client.get(url, params=params)
+                response = await self.client.request(method, url, **kwargs)
             except httpx.TransportError as exc:
                 if attempt == self.max_attempts:
                     raise

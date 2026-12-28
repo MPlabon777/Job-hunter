@@ -105,7 +105,7 @@ from it.
 | Greenhouse | yes (companies on your watchlist) | yes | its public form structure |
 | Lever | yes (companies on your watchlist) | yes | a live Lever form (Dec 2026) |
 | Ashby | yes (companies on your watchlist) | yes | a live Ashby form (Dec 2026) |
-| Workable | no: import through the extension | yes | a live Workable form (Dec 2026) |
+| Workable | yes (companies on your watchlist) | yes | a live Workable form (Dec 2026) |
 | SmartRecruiters (two-step forms) | yes (companies on your watchlist) | yes | a live SmartRecruiters form (Dec 2026) |
 | BambooHR | no: import through the extension | assisted only, until one supervised live submission works | its usual public structure, not yet a live form |
 | Jobvite (multi-page forms) | no: import through the extension | assisted only, until one supervised live submission works | its usual public structure, not yet a live form |
@@ -115,11 +115,19 @@ from it.
 Every system is tested end to end against a look-alike test site (`backend/mock_sites/
 ats_families.py`). None has yet submitted to a real employer: watch the first live day.
 
-The search finds Greenhouse, Lever, Ashby and SmartRecruiters jobs for the companies on your watchlist, and Adzuna
+The search finds Greenhouse, Lever, Ashby, SmartRecruiters and Workable jobs for the companies on your watchlist, and Adzuna
 jobs when Adzuna keys are set. Adzuna listings link to Adzuna, not to the employer's form,
 so the autopilot does not prepare them; open them from the Jobs page and apply with the
 extension. Jobs on the other systems reach the autopilot when you import them with the
 extension.
+
+TheirStack (optional, keyed) adds jobs it collects from company career sites and job
+sites. Create a free account at theirstack.com, put the API key in `THEIRSTACK_API_KEY`, and
+add `theirstack` to `ENABLED_SOURCES`. Each job it returns costs one credit (the free plan
+has 350 a month), so the search is rationed: one call every `THEIRSTACK_MIN_INTERVAL_HOURS`
+(6), at most `THEIRSTACK_MONTHLY_CREDITS` (300) jobs a month, and each call asks only for
+jobs found since the last one. Jobs whose link goes to a supported employer form can be
+applied to like any other; the rest link out and are applied to by hand.
 
 CAPTCHAs: invisible, score-based checks (invisible reCAPTCHA, invisible hCaptcha, Cloudflare
 Turnstile when it shows nothing) are left to run as they do for anyone. When a site shows a
