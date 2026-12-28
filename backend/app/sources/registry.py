@@ -9,6 +9,7 @@ from app.sources.http import SourceHttp
 from app.sources.lever import LeverAdapter
 from app.sources.mock import MockAdapter
 from app.sources.smartrecruiters import SmartRecruitersAdapter
+from app.sources.theirstack import TheirStackAdapter
 from app.sources.workable import WorkableAdapter
 
 
@@ -28,6 +29,13 @@ def build_adapters(
             settings.adzuna_app_id,
             settings.adzuna_app_key.get_secret_value(),
             settings.adzuna_country,
+        ),
+        "theirstack": TheirStackAdapter(
+            http,
+            settings.theirstack_api_key.get_secret_value(),
+            monthly_credits=settings.theirstack_monthly_credits,
+            min_interval_hours=settings.theirstack_min_interval_hours,
+            state_path=settings.theirstack_state_path,
         ),
         "mock": MockAdapter(settings.mock_ats_base_url),
     }

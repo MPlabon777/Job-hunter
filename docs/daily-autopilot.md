@@ -121,6 +121,14 @@ so the autopilot does not prepare them; open them from the Jobs page and apply w
 extension. Jobs on the other systems reach the autopilot when you import them with the
 extension.
 
+TheirStack (optional, keyed) adds jobs it collects from company career sites and job
+sites. Create a free account at theirstack.com, put the API key in `THEIRSTACK_API_KEY`, and
+add `theirstack` to `ENABLED_SOURCES`. Each job it returns costs one credit (the free plan
+has 350 a month), so the search is rationed: one call every `THEIRSTACK_MIN_INTERVAL_HOURS`
+(6), at most `THEIRSTACK_MONTHLY_CREDITS` (300) jobs a month, and each call asks only for
+jobs found since the last one. Jobs whose link goes to a supported employer form can be
+applied to like any other; the rest link out and are applied to by hand.
+
 CAPTCHAs: invisible, score-based checks (invisible reCAPTCHA, invisible hCaptcha, Cloudflare
 Turnstile when it shows nothing) are left to run as they do for anyone. When a site shows a
 CAPTCHA a person must solve, before or after Submit, the agent stops, sends nothing more, and

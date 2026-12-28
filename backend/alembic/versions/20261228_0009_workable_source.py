@@ -1,4 +1,4 @@
-"""register the Workable job board source
+"""register the Workable job board and TheirStack sources
 
 Revision ID: 0009
 Revises: 0008
@@ -17,10 +17,12 @@ def upgrade() -> None:
         "INSERT INTO job_sources (id, kind, display_name, config, enabled, rate_limit_per_min, "
         "terms_note) VALUES ('019b0000-0000-7000-8000-000000000009', 'workable', "
         "'Workable job boards', '{}', true, 30, "
-        "'Public careers-widget feed; read-only, no key needed.') "
+        "'Public careers-widget feed; read-only, no key needed.'), "
+        "('019b0000-0000-7000-8000-00000000000a', 'theirstack', 'TheirStack', '{}', true, 10, "
+        "'Official API with a key; one credit per job returned, rationed to a monthly budget.') "
         "ON CONFLICT (kind) DO NOTHING"
     )
 
 
 def downgrade() -> None:
-    op.execute("DELETE FROM job_sources WHERE kind = 'workable'")
+    op.execute("DELETE FROM job_sources WHERE kind IN ('workable', 'theirstack')")

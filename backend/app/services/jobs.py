@@ -25,7 +25,7 @@ from app.sources.normalize import (
 # Pages added from the browser extension never outrank a real source.
 SOURCE_RANK = {"greenhouse": 0, "lever": 0, "ashby": 0, "smartrecruiters": 0, "workable": 0,
                "mock": 0,
-               "adzuna": 1, "browser_extension": 2}
+               "adzuna": 1, "theirstack": 1, "browser_extension": 2}
 # Employer job boards a watchlist can follow.
 BOARD_SOURCES = ("greenhouse", "lever", "ashby", "smartrecruiters", "workable")
 DUPLICATE_CONTAINMENT = 0.8

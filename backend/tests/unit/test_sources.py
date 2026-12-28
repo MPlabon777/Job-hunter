@@ -235,3 +235,58 @@ async def test_workable_normalizes_and_flags_invalid_boards() -> None:
     assert str(qa.apply_url).endswith("/AB12CD34EF/apply/") and "Playwright" in (qa.description_text or "")
     assert tester.location == "McLean, Virginia, United States" and tester.posted_at is None
     assert tester.employment_type == "contract"
+
+
+async def test_theirstack_rations_credits_and_normalizes(tmp_path: Path) -> None:
+    from app.sources.theirstack import TheirStackAdapter
+
+    calls: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["Authorization"] == "Bearer key"
+        calls.append(json.loads(request.content))
+        return httpx.Response(200, json={"data": [
+            {"id": 101, "job_title": "Senior SDET", "company_object": {"name": "ExampleCo"},
+             "url": "https://www.linkedin.com/jobs/view/1",
+             "final_url": "https://job-boards.greenhouse.io/exampleco/jobs/123",
+             "date_posted": "2026-12-27", "location": "Austin, TX", "country_code": "US",
+             "remote": False, "hybrid": True, "employment_statuses": ["full_time"],
+             "min_annual_salary_usd": 140000, "max_annual_salary_usd": 170000,
+             "description": "Playwright and Python"},
+            {"id": 102, "job_title": "QA Engineer", "company": "Other",
+             "url": "https://www.indeed.com/viewjob?jk=2", "date_posted": "2026-12-26",
+             "country_code": "US", "remote": True},
+            {"id": 103, "job_title": ""},
+        ]})
+
+    http = SourceHttp(per_minute=6000, transport=httpx.MockTransport(handler), base_delay=0.0)
+    state = tmp_path / "ts.json"
+    now = datetime(2026, 12, 28, 3, 0, tzinfo=UTC)
+    query = SearchQuery(titles=["SDET", "QA Engineer, Automation"], freshness_days=4)
+
+    missing = await TheirStackAdapter(http, "", state_path=str(state), now=now).search(query)
+    assert missing.jobs == [] and "not set" in missing.errors[0] and not calls
+
+    result = await TheirStackAdapter(http, "key", monthly_credits=4, state_path=str(state),
+                                     now=now).search(query)
+    assert calls[0]["job_country_code_or"] == ["US"] and calls[0]["posted_at_max_age_days"] == 3
+    assert calls[0]["job_title_or"] == ["SDET", "QA Engineer  Automation"]
+    assert "discovered_at_gte" not in calls[0] and calls[0]["limit"] == 4
+    sdet, qa = result.jobs
+    assert sdet.ats_type == "greenhouse" and str(sdet.apply_url).startswith("https://job-boards")
+    assert sdet.location == "Austin, TX, United States" and sdet.remote_type == "hybrid"
+    assert sdet.salary_min == Decimal(140000) and sdet.employment_type == "full_time"
+    assert qa.ats_type is None and qa.location == "United States" and qa.remote_type == "remote"
+    assert json.loads(state.read_text())["used"] == 3
+
+    soon = await TheirStackAdapter(http, "key", state_path=str(state),
+                                   now=now + timedelta(hours=1)).search(query)
+    assert soon.jobs == [] and len(calls) == 1  # not due yet
+
+    later = now + timedelta(hours=7)
+    await TheirStackAdapter(http, "key", monthly_credits=4, state_path=str(state),
+                            now=later).search(query)
+    assert calls[1]["limit"] == 1 and calls[1]["discovered_at_gte"] == now.isoformat()
+    spent = await TheirStackAdapter(http, "key", monthly_credits=4, state_path=str(state),
+                                    now=later + timedelta(hours=7)).search(query)
+    assert spent.jobs == [] and len(calls) == 2  # this month's budget is used up

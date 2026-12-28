@@ -52,6 +52,11 @@ class Settings(BaseSettings):
     adzuna_app_id: str = ""
     adzuna_app_key: SecretStr = SecretStr("")
     adzuna_country: str = "us"
+    # TheirStack: one credit per job returned; the free plan has 350 a month.
+    theirstack_api_key: SecretStr = SecretStr("")
+    theirstack_monthly_credits: int = 300
+    theirstack_min_interval_hours: float = 6.0
+    theirstack_state_path: str = "./data/theirstack.json"
     mock_ats_base_url: str = "http://localhost:8100"
 
     # LLM (OpenAI). Without a key, agents use their deterministic paths only.
