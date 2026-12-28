@@ -159,6 +159,7 @@ async def update_status(app_id: uuid.UUID, body: StatusUpdate, user: CurrentUser
         await apps.mark_applied_manually(session, app, evidence)
     else:
         await apps.transition(session, app, body.status, "user", evidence)
+    await apps.drop_pending_requests(session, app.id)
     await apps.release_lock(session, app.id, f"user:{user.id}")
     await audit.record(session, user_id=user.id, action="application.status_set",
                        target_type="application", target_id=app.id,

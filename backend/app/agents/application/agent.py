@@ -71,6 +71,8 @@ from app.services.storage import Storage
 log = get_logger(__name__)
 MAX_STEPS = 6  # pages of a multi-step form, at most
 ACTOR = "application_agent"
+# Marks a documents approval given by pressing Apply, before the user saw the documents.
+EASY_APPLY = "easy_apply"
 # How long after an unconfirmed submission a "no record" answer from the ATS is trusted.
 UNCERTAIN_GRACE = timedelta(minutes=10)
 
@@ -92,6 +94,7 @@ class ApplyOutput(BaseModel):
     approval_request_id: uuid.UUID | None = None
     escalations: list[Escalation] = Field(default_factory=list)
     confirmation: dict[str, Any] = Field(default_factory=dict)
+    needs_review: bool = False  # the user must see the preview, whatever the mode
 
 
 @dataclass
@@ -118,6 +121,7 @@ class _Loaded(BaseModel):
     daily_limit: int
     total_limit: int | None
     problems: list[str]
+    needs_review: bool = False
     # For general answers ("why us", salary, decline-to-answer demographics).
     candidate: CandidateProfile | None = None
     job: Any = None
@@ -133,6 +137,20 @@ def host_allowed(url: str) -> bool:
     settings = get_settings()
     host = urlparse(url).hostname or ""
     return settings.live_submission_enabled or host in settings.submission_allowed_hosts
+
+
+async def _needs_review(session: AsyncSession, app: Application,
+                        prefs: UserPreferences | None) -> bool:
+    """True when the current documents were approved by pressing Apply, so the user has not
+    seen them, and automatic document approval does not cover them either."""
+    if prefs and prefs.automation_mode == AutomationMode.AUTONOMOUS \
+            and prefs.auto_approve_documents:
+        return False
+    latest = await session.scalar(
+        select(ApprovalRequest).where(ApprovalRequest.application_id == app.id,
+                                      ApprovalRequest.kind == "documents")
+        .order_by(ApprovalRequest.created_at.desc(), ApprovalRequest.id.desc()).limit(1))
+    return bool(latest and latest.payload_snapshot.get(EASY_APPLY))
 
 
 async def _load(session: AsyncSession, user_id: uuid.UUID, app: Application) -> _Loaded:
@@ -163,6 +181,7 @@ async def _load(session: AsyncSession, user_id: uuid.UUID, app: Application) -> 
         cover_letter_id=letter.id if letter else None,
         daily_limit=prefs.daily_application_limit if prefs else 0,
         total_limit=prefs.total_application_limit if prefs else None, problems=problems,
+        needs_review=await _needs_review(session, app, prefs),
         candidate=await load_profile(session, user_id), job=job)
 
 
@@ -449,7 +468,7 @@ async def _preview(deps: ApplyDeps, inp: ApplyInput, data: _Loaded, mapping: Map
             "screenshot_key": shot_key}, digest)
         session.add(approval)
         app = await apps.get(session, inp.user_id, inp.application_id)
-        if data.mode == AutomationMode.ASSISTED:
+        if data.mode == AutomationMode.ASSISTED or data.needs_review:
             await apps.transition(session, app, S.PENDING_APPROVAL, ACTOR,
                                   {"kind": "submission", "preview_hash": digest})
             notify(session, inp.user_id, "approval_needed", f"Approve submission: {_title(data)}",
@@ -457,7 +476,8 @@ async def _preview(deps: ApplyDeps, inp: ApplyInput, data: _Loaded, mapping: Map
                    f"/applications/{inp.application_id}")
         await session.commit()
     return ApplyOutput(outcome="preview_ready", detail="Form filled and ready for review",
-                       preview_hash=digest, approval_request_id=approval.id)
+                       preview_hash=digest, approval_request_id=approval.id,
+                       needs_review=data.needs_review)
 
 
 async def _changed(deps: ApplyDeps, inp: ApplyInput) -> ApplyOutput:

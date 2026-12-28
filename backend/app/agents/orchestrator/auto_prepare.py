@@ -32,7 +32,7 @@ the Application agent re-checks the daily limit at the moment of submission.
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import Select, and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -84,7 +84,7 @@ async def used_today(session: AsyncSession, now: datetime) -> int:
              Application.created_at >= now - PREPARING_WINDOW)))) or 0
 
 
-async def _applied_titles(session: AsyncSession) -> set[tuple[uuid.UUID, str]]:
+async def applied_titles(session: AsyncSession) -> set[tuple[uuid.UUID, str]]:
     """(company, normalized title) of every job the user already has an application for."""
     rows = await session.execute(
         select(JobPosting.company_id, JobPosting.title)
@@ -94,24 +94,17 @@ async def _applied_titles(session: AsyncSession) -> set[tuple[uuid.UUID, str]]:
             if company_id is not None}
 
 
-async def candidates(session: AsyncSession, user_id: uuid.UUID, *,
-                     now: datetime | None = None) -> list[uuid.UUID]:
-    await set_session_user(session, user_id)
-    now = now or datetime.now(UTC)
-    prefs = await session.get(UserPreferences, user_id)
-    if (prefs is None or not prefs.auto_prepare_applications or prefs.automation_paused
-            or prefs.automation_mode == AutomationMode.RESEARCH_ONLY):
-        return []
-    budget = min(prefs.max_auto_prepare_per_run,
-                 prefs.daily_application_limit - await used_today(session, now))
-    if budget <= 0:
-        return []
-
+def match_query(
+    prefs: UserPreferences, now: datetime,
+) -> Select[uuid.UUID, uuid.UUID | None, str, str | None, str | None]:
+    """Fresh jobs that pass the user's rules and score, best first, with no application for
+    them or an equivalent posting yet. Shared by scheduled runs and the Easy apply list, so
+    both always offer the same jobs (row-level security scopes the user)."""
     fresh_since = now - timedelta(days=prefs.freshness_days)
     published = (JobPosting.posted_at if prefs.require_posting_date
                  else func.coalesce(JobPosting.posted_at, JobPosting.discovered_at))
     other = aliased(JobPosting)
-    rows = await session.execute(
+    return (
         select(JobPosting.id, JobPosting.company_id, JobPosting.title, JobPosting.apply_url,
                JobPosting.location)
         .join(JobMatch, JobMatch.job_posting_id == JobPosting.id)
@@ -131,10 +124,25 @@ async def candidates(session: AsyncSession, user_id: uuid.UUID, *,
                                                        UserJobStateValue.EXCLUDED))))
         .group_by(JobPosting.id)
         .order_by(func.max(JobMatch.score).desc(),
-                  func.coalesce(JobPosting.posted_at, JobPosting.discovered_at).desc())
-        .limit(budget * OVERFETCH))
+                  func.coalesce(JobPosting.posted_at, JobPosting.discovered_at).desc()))
 
-    applied = await _applied_titles(session)
+
+async def candidates(session: AsyncSession, user_id: uuid.UUID, *,
+                     now: datetime | None = None) -> list[uuid.UUID]:
+    await set_session_user(session, user_id)
+    now = now or datetime.now(UTC)
+    prefs = await session.get(UserPreferences, user_id)
+    if (prefs is None or not prefs.auto_prepare_applications or prefs.automation_paused
+            or prefs.automation_mode == AutomationMode.RESEARCH_ONLY):
+        return []
+    budget = min(prefs.max_auto_prepare_per_run,
+                 prefs.daily_application_limit - await used_today(session, now))
+    if budget <= 0:
+        return []
+
+    rows = await session.execute(match_query(prefs, now).limit(budget * OVERFETCH))
+
+    applied = await applied_titles(session)
     autonomous = prefs.automation_mode == AutomationMode.AUTONOMOUS
     chosen: list[uuid.UUID] = []
     for job_id, company_id, title, apply_url, location in rows:

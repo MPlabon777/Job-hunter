@@ -58,7 +58,8 @@ def schedule_discovery() -> int:
     return len(user_ids)
 
 
-async def _prepare(user_id: str, job_id: str, use_llm: bool, force: bool) -> dict[str, object]:
+async def _prepare(user_id: str, job_id: str, use_llm: bool, force: bool,
+                   easy_apply: bool = False) -> dict[str, object]:
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
 
@@ -73,8 +74,13 @@ async def _prepare(user_id: str, job_id: str, use_llm: bool, force: bool) -> dic
             sessionmaker=async_sessionmaker(engine, expire_on_commit=False),
             llm=get_llm(), storage=get_storage())
         async with checkpointer() as saver:
-            result = await orchestrator.start(deps, saver, uuid.UUID(user_id),
-                                              uuid.UUID(job_id), use_llm=use_llm, force=force)
+            if easy_apply:
+                result = await orchestrator.easy_apply(deps, saver, uuid.UUID(user_id),
+                                                       uuid.UUID(job_id))
+            else:
+                result = await orchestrator.start(deps, saver, uuid.UUID(user_id),
+                                                  uuid.UUID(job_id), use_llm=use_llm,
+                                                  force=force)
         return {"application_id": result["application_id"], "status": result["status"]}
     finally:
         await engine.dispose()
@@ -91,7 +97,19 @@ def prepare_application(self, user_id: str, job_id: str, use_llm: bool = True,  
         raise self.retry(exc=exc) from exc
 
 
-async def _resume_submission(user_id: str, application_id: str) -> dict[str, object]:
+@celery_app.task(name="app.workers.tasks.easy_apply", bind=True, max_retries=1,
+                 default_retry_delay=30)
+def easy_apply(self, user_id: str, job_id: str) -> dict[str, object]:  # type: ignore[no-untyped-def]
+    """The user pressed Apply: tailor the documents and fill the form in one go."""
+    try:
+        return asyncio.run(_prepare(user_id, job_id, use_llm=True, force=True, easy_apply=True))
+    except Exception as exc:
+        log.warning("task.easy_apply_failed", user_id=user_id, error=type(exc).__name__)
+        raise self.retry(exc=exc) from exc
+
+
+async def _resume_submission(user_id: str, application_id: str,
+                             approved_hash: str | None = None) -> dict[str, object]:
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
 
@@ -106,8 +124,13 @@ async def _resume_submission(user_id: str, application_id: str) -> dict[str, obj
             sessionmaker=async_sessionmaker(engine, expire_on_commit=False),
             llm=get_llm(), storage=get_storage())
         async with checkpointer() as saver:
-            result = await orchestrator.start_submission(deps, saver, uuid.UUID(user_id),
-                                                         uuid.UUID(application_id))
+            if approved_hash is None:
+                result = await orchestrator.start_submission(deps, saver, uuid.UUID(user_id),
+                                                             uuid.UUID(application_id))
+            else:
+                result = await orchestrator.decide_submission(
+                    deps, saver, uuid.UUID(user_id), uuid.UUID(application_id), approved=True,
+                    expected_hash=approved_hash)
         return {"application_id": result["application_id"], "status": result["status"]}
     finally:
         await engine.dispose()
@@ -123,6 +146,13 @@ def resume_submission(self, user_id: str, application_id: str) -> dict[str, obje
     except Exception as exc:
         log.warning("task.resume_failed", user_id=user_id, error=type(exc).__name__)
         raise self.retry(exc=exc) from exc
+
+
+@celery_app.task(name="app.workers.tasks.send_application")
+def send_application(user_id: str, application_id: str, approved_hash: str) -> dict[str, object]:
+    """Submit the exact form the user approved. Not retried here: the orchestrator records an
+    unclear result as unconfirmed, and a second attempt must be the user's decision."""
+    return asyncio.run(_resume_submission(user_id, application_id, approved_hash))
 
 
 # --- recovery, notifications, health --------------------------------------------------------

@@ -22,7 +22,7 @@ PARAM = re.compile(r"\{(\w+)\}")
 BODIES: dict[str, Any] = {
     "decision": {"approved": True}, "edits": {"content": "x" * 60},
     "status": {"status": "withdrawn"}, "state": {"state": "dismissed"},
-    "{fact_id}": {"status": "rejected"},
+    "{fact_id}": {"status": "rejected"}, "send": {"preview_hash": "0" * 64},
 }
 
 

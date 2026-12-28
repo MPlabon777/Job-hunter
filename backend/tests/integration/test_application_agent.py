@@ -215,8 +215,9 @@ async def test_server_error_is_verified_before_any_retry(client: httpx.AsyncClie
     assert "no record" in out["halt_reason"]
     events = (await client.get(f"/api/v1/applications/{out['application']['id']}",
                                headers=auth["headers"])).json()["events"]
-    assert [e["to_status"] for e in events][-3:] == [
-        "submitting", "submission_uncertain", "ready_to_submit"]
+    assert "no record" in events[-1]["evidence"]["stopped"]  # why it stopped, for the timeline
+    changes = [e["to_status"] for e in events if e["from_status"] != e["to_status"]]
+    assert changes[-3:] == ["submitting", "submission_uncertain", "ready_to_submit"]
 
 
 async def test_lost_response_stays_uncertain_until_verified(

@@ -11,6 +11,7 @@ import type { AutomationState } from "@/lib/types";
 
 const NAV = [
   { href: "/", label: "Overview" },
+  { href: "/apply", label: "Easy apply" },
   { href: "/jobs", label: "Jobs" },
   { href: "/applications", label: "Applications" },
   { href: "/activity", label: "Agent activity" },
