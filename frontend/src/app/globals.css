@@ -202,8 +202,10 @@ label.check-block > span { grid-column: 2; font-weight: 400; }
 .easy-picked { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
 .easy-check { width: 1.4rem !important; height: 1.4rem; flex-shrink: 0; accent-color: var(--brand); }
 .tag-have { background: var(--good-soft); color: var(--good); }
-.easy-bar { position: fixed; bottom: 0; right: 0; left: 236px; z-index: 5; display: flex; justify-content: center; gap: .6rem; background: var(--panel); border-top: 1px solid var(--line); padding: .7rem 1rem calc(.7rem + env(safe-area-inset-bottom)); }
-.btn-big { flex: 1; max-width: 420px; font-size: 1.05rem; }
+.easy-bar { position: fixed; bottom: 0; right: 0; left: 236px; z-index: 5; display: flex; flex-wrap: wrap; justify-content: center; gap: .6rem; background: var(--panel); border-top: 1px solid var(--line); padding: .7rem 1rem calc(.7rem + env(safe-area-inset-bottom)); }
+.btn-stop { color: var(--low); border-color: #fbc4d0; }
+.easy-bar-error { flex-basis: 100%; display: flex; gap: .5rem; align-items: center; justify-content: center; }
+.btn-big { justify-content: center; flex: 1; max-width: 420px; font-size: 1.05rem; }
 .tabs { display: flex; gap: .3rem; border-bottom: 1px solid var(--line); }
 .tab { background: none; border: 0; border-bottom: 2px solid transparent; padding: .6rem .8rem; font: inherit; color: var(--muted); cursor: pointer; }
 .tab-on { color: var(--brand); border-bottom-color: var(--brand); font-weight: 600; }
@@ -215,6 +217,16 @@ label.check-block > span { grid-column: 2; font-weight: 400; }
   .easy .paper { padding: 1rem; max-height: none; }
   /* Below 16px, iPhone zooms the page when a field gets focus. */
   input, select, textarea { font-size: 16px; }
+}
+@media (max-width: 700px) {
+  /* A wide table scrolls inside its card instead of widening the page. */
+  .card, .card > * { min-width: 0; max-width: 100%; }
+  .card > .table { display: block; overflow-x: auto; }
+  .content > * { min-width: 0; }
+  .table-stack tr { display: flex; flex-wrap: wrap; align-items: center; border-bottom: 1px solid var(--line); }
+  .table-stack td { border: 0; padding: .3rem .5rem .3rem 0; }
+  .fact { flex-wrap: wrap; }
+  .fact > .grow { flex-basis: 100%; overflow-wrap: anywhere; }
 }
 @media (max-width: 560px) {
   /* Question, answer and source stacked: three columns do not fit a phone. */
@@ -259,4 +271,60 @@ label.check-block > span { grid-column: 2; font-weight: 400; }
 @media (max-width: 560px) {
   .timecard-row { grid-template-columns: 2.6rem minmax(0, 1fr) minmax(0, 1fr); }
   .timecard-row > label { grid-column: 2; }
+}
+
+/* The job list: a list and the chosen job side by side; on a phone, one after the other. */
+.alert-good { background: var(--good-soft); border-color: #a6e0c8; color: #0b5a40; }
+.notices:empty { display: none; }
+.stack-l { display: flex; flex-direction: column; gap: 1rem; padding-top: 1rem; }
+.more-tools > summary { cursor: pointer; font-weight: 600; padding: .6rem 0; }
+.feed { display: flex; flex-direction: column; gap: 1rem; }
+.feed-filters { display: grid; grid-template-columns: 2.4fr 5fr; gap: .5rem; }
+.feed-selects { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .5rem; }
+.easy.in-motion { padding-bottom: 0; }
+.easy.in-motion:not(:has(.card, .alert)) { display: none; }
+.feed-cols { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 1rem; align-items: start; }
+.feed-list { display: flex; flex-direction: column; gap: .6rem; }
+.feed-group { margin-top: .5rem; }
+.feed-card { display: flex; gap: .7rem; align-items: flex-start; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: .85rem .9rem; box-shadow: var(--shadow); }
+.feed-card:hover { border-color: #b8c4f0; }
+.feed-link { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .2rem; color: var(--text); }
+.feed-link:hover { text-decoration: none; }
+.feed-link:hover .job-title { text-decoration: underline; }
+.feed-link .badge { white-space: normal; border-radius: 8px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.2rem; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: .9rem; }
+.panel-head { display: flex; flex-direction: column; gap: .55rem; }
+.panel-title { font-size: 1.3rem; line-height: 1.3; }
+.panel h3 { margin-top: 0; }
+.plain { margin: .2rem 0; padding-left: 1.1rem; }
+.btn-apply { min-width: 8rem; justify-content: center; font-size: 1.02rem; }
+.job-text { overflow-wrap: anywhere; }
+.setup { margin: 0; padding-left: 1.3rem; display: flex; flex-direction: column; gap: .9rem; }
+.setup form, .setup .btn { margin-top: .4rem; }
+.setup-done > strong { color: var(--muted); text-decoration: line-through; }
+.nav-more { text-align: left; background: none; border: 0; color: #98a2b3; font: inherit; padding: .5rem .65rem; cursor: pointer; }
+.nav-more:hover { color: #fff; }
+.sidebar nav { overflow-y: auto; }
+.tabbar { display: none; }
+@media (min-width: 1000px) {
+  .content:has(> .feed) { max-width: 1360px; }
+  .feed-current { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+  .feed-detail { position: sticky; top: 4.4rem; max-height: calc(100vh - 5.4rem); overflow-y: auto; border-radius: var(--radius); }
+  .feed .panel-head { position: sticky; top: 0; background: var(--panel); padding: 1.1rem 0 .8rem; margin-top: -1.1rem; border-bottom: 1px solid var(--line); }
+}
+@media (max-width: 1200px) { .feed-filters { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 999px) {
+  .feed-cols { grid-template-columns: minmax(0, 1fr); }
+  .feed-detail { display: none; }
+  /* One row to swipe, so the jobs themselves start near the top. */
+  .feed-selects { display: flex; overflow-x: auto; margin: 0 -1rem; padding: 0 1rem .2rem; }
+  .feed-selects select { width: auto; flex: none; }
+}
+@media (max-width: 900px) {
+  .tabbar { position: fixed; bottom: 0; left: 0; right: 0; z-index: 6; display: grid; grid-template-columns: repeat(4, 1fr); background: var(--panel); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+  .tabbar a { position: relative; color: var(--muted); font-size: .78rem; font-weight: 600; text-align: center; padding: .85rem .2rem; }
+  .tabbar a.active { color: var(--brand); box-shadow: inset 0 2px 0 var(--brand); }
+  .tabbar .count { background: var(--low); color: #fff; border-radius: 999px; padding: 0 .4rem; margin-left: .25rem; font-size: .7rem; }
+  .content { padding-bottom: 5.5rem; }
+  .easy-bar { bottom: calc(2.9rem + env(safe-area-inset-bottom)); padding-bottom: .7rem; }
 }

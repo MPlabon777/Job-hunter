@@ -52,6 +52,11 @@ USER_SETTABLE = {S.UNDER_REVIEW, S.INTERVIEW, S.REJECTED, S.OFFER, S.WITHDRAWN, 
 LOCK_TTL = timedelta(minutes=20)
 # Evidence keys of timeline notes that do not change the status.
 STOPPED, REQUESTED = "stopped", "requested"
+NOT_RESTARTABLE = (S.READY_TO_SUBMIT, S.SUBMITTING, S.SUBMISSION_UNCERTAIN, S.APPLIED,
+                   S.UNDER_REVIEW, S.INTERVIEW, S.OFFER, S.REJECTED, S.WITHDRAWN, S.CLOSED)
+# Promises about one application that outrank the automation settings:
+CHECK_FIRST = "check_first"  # never send it without the user's Send
+CHECK_DOCUMENTS = "check_documents"  # never send it with documents the user has not approved
 PRE_SUBMISSION_ORDER = [S.DISCOVERED, S.SHORTLISTED, S.ANALYZED, S.MATERIALS_PREPARED]
 
 
@@ -99,6 +104,14 @@ async def transition(
                                  evidence=evidence or {}))
     await session.flush()
     return app
+
+
+async def promised(session: AsyncSession, app_id: uuid.UUID, *promises: str) -> bool:
+    """Was any of these promised for this application? They are kept on the append-only
+    timeline, so no retry, answered question or second run can lose one."""
+    return bool(await session.scalar(select(exists().where(
+        ApplicationEvent.application_id == app_id,
+        or_(*(ApplicationEvent.evidence.has_key(p) for p in promises))))))
 
 
 def note(session: AsyncSession, app: Application, actor: str,

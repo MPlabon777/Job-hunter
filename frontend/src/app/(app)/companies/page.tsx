@@ -37,7 +37,7 @@ export default function CompaniesPage() {
                   </div>
                 </div>
                 <div className="row gap-s">
-                  {c.open_jobs > 0 && <Link className="btn btn-s" href={`/jobs?company_id=${c.id}&company=${encodeURIComponent(c.name)}`}>See jobs</Link>}
+                  {c.open_jobs > 0 && <Link className="btn btn-s" href={`/?company_id=${c.id}&company=${encodeURIComponent(c.name)}`}>See jobs</Link>}
                   {(c.can_follow || c.followed) && <button className="btn btn-s" aria-pressed={c.followed} aria-label={`Follow ${c.name}`} disabled={action.busy} onClick={() => void follow(c)}>{c.followed ? "✓ Following" : "Follow"}</button>}
                 </div>
               </li>

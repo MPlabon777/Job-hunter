@@ -35,6 +35,32 @@ class EasyMatch(BaseModel):
     like_reasons: list[str] = []  # traits shared with jobs the user liked, when it moved up
 
 
+class FeedJob(EasyMatch):
+    posted_at: datetime | None
+    discovered_at: datetime
+    employment_type: str | None
+    company_id: uuid.UUID | None
+    source: str
+    attribution: str | None
+    outside: list[str]  # the user's rules this job misses; empty when it passes them all
+
+
+class LastSearch(BaseModel):
+    at: datetime
+    running: bool
+    seen: int  # postings read from every source
+    new: int  # new ones inside the user's titles and dates
+    errors: int
+
+
+class FeedOut(BaseModel):
+    jobs: list[FeedJob]
+    more: int  # open jobs beyond the ones listed
+    shown_for_days: int
+    titles: list[str]  # what the user is looking for
+    last_search: LastSearch | None
+
+
 class EasyItem(BaseModel):
     application_id: uuid.UUID
     job_id: uuid.UUID
@@ -63,6 +89,10 @@ class EasyApplyOut(BaseModel):
 
 class EasyApplyIn(BaseModel):
     job_ids: list[uuid.UUID] = Field(min_length=1, max_length=20)
+    review_first: bool = False  # wait for Send even when the mode would send them unseen
+    # The same for some of them: jobs the page showed as outside the rules, with the promise
+    # that nothing is sent unchecked. The rules may have changed since it loaded.
+    check: list[uuid.UUID] = Field(default=[], max_length=20)
 
 
 class Skipped(BaseModel):
@@ -73,6 +103,7 @@ class Skipped(BaseModel):
 class EasyApplyStarted(BaseModel):
     started: list[uuid.UUID]  # job ids
     skipped: list[Skipped]
+    review_first: list[uuid.UUID] = []  # started, and certain to wait for Send
 
 
 class SendIn(BaseModel):

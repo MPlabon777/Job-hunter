@@ -24,8 +24,8 @@ export default function ProfilePage() {
   return (
     <>
       <PageHead title="Profile & resume" sub="Agents use only facts you have verified. Nothing else ever goes into a resume, letter or application." />
-      <ScoreSection />
       <ResumesSection />
+      <ScoreSection />
       <FactsSection />
       <ProfileSection />
       <AnswersSection />
@@ -46,6 +46,7 @@ function ScoreSection() {
     return () => window.removeEventListener("facts-changed", h);
   }, [reload]);
   const s = score.data;
+  if (s && s.score === 0) return null;  // nothing to score yet
   if (!s) return score.error ? <ErrorBox error={score.error} /> : null;
   const todo = s.items.filter((i) => i.tip).sort((a, b) => (b.max_points - b.points) - (a.max_points - a.points));
   const missing = s.demand.filter((d) => !d.have);
@@ -112,7 +113,7 @@ function ResumesSection() {
           {summary.unparsed_lines > 0 && ` ${summary.unparsed_lines} lines could not be classified.`} Review them below.</Notice>
       )}
       {!resumes.data?.length ? <Empty title="No resume uploaded">Upload one, or <Link href="/profile/build">build one from scratch</Link>. LinkedIn also works: open your LinkedIn profile, choose More, then Save to PDF, and upload that file.</Empty> : (
-        <table className="table">
+        <table className="table table-stack">
           <tbody>
             {resumes.data.map((r) => (
               <tr key={r.id}>
@@ -195,6 +196,7 @@ function FactsSection() {
         Verify all {counts.extracted} remaining</button>}
     </>}>
       <p className="small muted">Check each fact against your real history. Correct anything wrong; corrections count as verified. Reject anything that is not true.</p>
+      {counts.verified > 0 && counts.extracted === 0 && <Notice tone="good">All checked. Your job scores now use these facts. <Link href="/">See your jobs</Link></Notice>}
       <ErrorBox error={action.error ?? facts.error} />
       {facts.loading && !facts.data ? <Loading /> : !facts.data?.length ? <Empty title="No facts yet">Upload a resume to extract them.</Empty> : (
         KIND_ORDER.filter((k) => grouped[k]?.length).map((k) => (
@@ -242,7 +244,15 @@ function ProfileSection() {
   const action = useAction();
   const [form, setForm] = useState<Partial<Profile>>({});
   const [saved, setSaved] = useState(false);
+  const [edited, setEdited] = useState(false);
   useEffect(() => { if (profile.data) setForm(profile.data); }, [profile.data]);
+  // A resume upload fills in empty fields. What is being typed is never replaced.
+  const reload = profile.reload;
+  useEffect(() => {
+    const h = () => { if (!edited) void reload(); };
+    window.addEventListener("facts-changed", h);
+    return () => window.removeEventListener("facts-changed", h);
+  }, [edited, reload]);
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -250,12 +260,12 @@ function ProfileSection() {
     for (const [key] of PROFILE_FIELDS) body[key] = (form[key] as string) || null;
     body.summary = form.summary || null;
     const r = await action.run(() => api<Profile>("/profile", { method: "PATCH", body }));
-    if (r) { profile.setData(r); changed(); setSaved(true); setTimeout(() => setSaved(false), 2500); }
+    if (r) { profile.setData(r); setEdited(false); changed(); setSaved(true); setTimeout(() => setSaved(false), 2500); }
   };
 
   return (
     <Card title="Contact details">
-      <form onSubmit={save} className="form-grid">
+      <form onSubmit={save} onChange={() => setEdited(true)} className="form-grid">
         {PROFILE_FIELDS.map(([key, label]) => (
           <label key={key}>{label}<input value={(form[key] as string) ?? ""} onChange={(e) => setForm({ ...form, [key]: e.target.value })} /></label>
         ))}

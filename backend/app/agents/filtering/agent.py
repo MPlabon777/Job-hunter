@@ -8,7 +8,7 @@ equivalences that cite a verified fact, and a responsibilities-alignment judgeme
 import uuid
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +26,8 @@ class FilteringInput(BaseModel):
     user_id: uuid.UUID
     job_ids: list[uuid.UUID]
     use_llm: bool = True
+    # Only the rules changed: a better score from an earlier LLM review still stands.
+    keep_reviewed: bool = False
 
 
 class FilteringOutput(BaseModel):
@@ -114,7 +116,7 @@ async def run(session: AsyncSession, inp: FilteringInput, llm: LLMProvider) -> F
                     rec.log("LLM review skipped; deterministic score kept", level="warning",
                             reason=str(exc)[:200])
                     inp.use_llm = False  # don't retry a missing provider for every job
-            await _store(session, inp.user_id, job.id, result, model)
+            await _store(session, inp.user_id, job.id, result, model, inp.keep_reviewed)
             out.scored += 1
             out.rejected += int(not result.hard_filter_passed)
             out.results[str(job.id)] = result.score
@@ -124,7 +126,15 @@ async def run(session: AsyncSession, inp: FilteringInput, llm: LLMProvider) -> F
 
 
 async def _store(session: AsyncSession, user_id: uuid.UUID, job_id: uuid.UUID,
-                 result: MatchResult, model: str | None) -> None:
+                 result: MatchResult, model: str | None, keep_reviewed: bool = False) -> None:
+    if keep_reviewed and result.hard_filter_passed:
+        kept = await session.scalar(
+            update(JobMatch).where(JobMatch.user_id == user_id, JobMatch.job_posting_id == job_id,
+                                   JobMatch.model.is_not(None), JobMatch.score > result.score)
+            .values(hard_filter_passed=True, rejection_reasons=[]).returning(JobMatch.id)
+            .execution_options(synchronize_session=False))
+        if kept:
+            return
     values = dict(
         id=uuid7(), user_id=user_id, job_posting_id=job_id,
         hard_filter_passed=result.hard_filter_passed, rejection_reasons=result.disqualifiers,

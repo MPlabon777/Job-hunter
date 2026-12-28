@@ -13,9 +13,11 @@ work and the Application agent still enforces every limit. What it adds:
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.agents.application.agent import host_allowed
 from app.agents.orchestrator import auto_prepare
@@ -24,7 +26,7 @@ from app.automation.adapters.registry import can_submit_unattended
 from app.core.config import get_settings
 from app.core.errors import ConflictError, NotFoundError
 from app.db.enums import ApplicationStatus as S
-from app.db.enums import ApprovalStatus, AutomationMode, FactStatus, UserJobStateValue
+from app.db.enums import ApprovalStatus, AutomationMode, FactStatus, JobStatus, UserJobStateValue
 from app.db.models import (
     Application,
     ApplicationEvent,
@@ -46,6 +48,7 @@ from app.schemas.easy_apply import (
 )
 from app.services import answer_profile, taste
 from app.services import applications as apps
+from app.services.discovery import SHOWN_FOR
 from app.sources.normalize import normalize_title
 
 SHOWN = 30
@@ -94,7 +97,7 @@ async def _prefs(session: AsyncSession, user_id: uuid.UUID) -> UserPreferences:
     return prefs
 
 
-async def _open_jobs(session: AsyncSession, prefs: UserPreferences,
+async def offered_jobs(session: AsyncSession, prefs: UserPreferences,
                      now: datetime) -> dict[uuid.UUID, str]:
     """Jobs on offer, best first: id -> apply URL."""
     applied = await auto_prepare.applied_titles(session)
@@ -114,6 +117,53 @@ async def _open_jobs(session: AsyncSession, prefs: UserPreferences,
     return out
 
 
+def listed_query(user_id: uuid.UUID, now: datetime, *, hidden: bool = False) -> Select[Any]:
+    """Open jobs found for the user in the last SHOWN_FOR days, whatever the rules say, with
+    no application for them or an equivalent posting. Newest first.
+    `hidden` gives the ones the user marked not interested instead."""
+    state = UserJobState.state
+    other = aliased(JobPosting)
+    since = func.coalesce(JobPosting.posted_at, JobPosting.discovered_at)
+    return (
+        select(JobPosting)
+        .join(UserJobState, UserJobState.job_posting_id == JobPosting.id)
+        .where(UserJobState.user_id == user_id,
+               state == UserJobStateValue.DISMISSED if hidden else state.notin_(
+                   (UserJobStateValue.DISMISSED, UserJobStateValue.EXCLUDED)),
+               JobPosting.status == JobStatus.ACTIVE, JobPosting.duplicate_of_id.is_(None),
+               since >= now - SHOWN_FOR,
+               ~exists().where(Application.job_posting_id == JobPosting.id),
+               ~exists().where(other.dedup_key == JobPosting.dedup_key,
+                               other.id != JobPosting.id,
+                               exists().where(Application.job_posting_id == other.id)))
+        .order_by(since.desc(), JobPosting.id))
+
+
+async def outside_jobs(session: AsyncSession, user_id: uuid.UUID,
+                       offered: dict[uuid.UUID, str], now: datetime) -> dict[uuid.UUID, str]:
+    """Listed jobs that miss one of the user's rules: id -> apply URL, newest first. Like the
+    offered ones, never two of the same role at a company or one already applied to."""
+    taken = await auto_prepare.applied_titles(session)
+    for company_id, title in await session.execute(
+            select(JobPosting.company_id, JobPosting.title).where(JobPosting.id.in_(offered))):
+        if company_id is not None:
+            taken.add((company_id, normalize_title(title)))
+    out: dict[uuid.UUID, str] = {}
+    rows = await session.execute(listed_query(user_id, now).with_only_columns(
+        JobPosting.id, JobPosting.company_id, JobPosting.title, JobPosting.apply_url,
+        JobPosting.canonical_url))
+    for job_id, company_id, title, apply_url, canonical_url in rows:
+        if job_id in offered:
+            continue
+        if company_id is not None:
+            key = (company_id, normalize_title(title))
+            if key in taken:
+                continue
+            taken.add(key)
+        out[job_id] = apply_url or canonical_url
+    return out
+
+
 async def _by_taste(session: AsyncSession, user_id: uuid.UUID,
                     jobs: Sequence[uuid.UUID]) -> dict[uuid.UUID, list[str]]:
     """The jobs, best first once the user's likes and dislikes count, each with the traits
@@ -125,7 +175,7 @@ async def _by_taste(session: AsyncSession, user_id: uuid.UUID,
     reasons: dict[uuid.UUID, list[str]] = {}
     rows = await session.execute(
         select(JobPosting, Company.name, func.max(JobMatch.score))
-        .join(JobMatch, JobMatch.job_posting_id == JobPosting.id)
+        .outerjoin(JobMatch, JobMatch.job_posting_id == JobPosting.id)
         .outerjoin(Company, Company.id == JobPosting.company_id)
         .where(JobPosting.id.in_(jobs)).group_by(JobPosting.id, Company.name))
     for job, company, score in rows:
@@ -135,22 +185,23 @@ async def _by_taste(session: AsyncSession, user_id: uuid.UUID,
             if j in reasons}
 
 
-async def _matches(session: AsyncSession, user_id: uuid.UUID, jobs: dict[uuid.UUID, str],
-                   now: datetime) -> list[EasyMatch]:
+async def describe(session: AsyncSession, user_id: uuid.UUID, jobs: dict[uuid.UUID, str],
+                   now: datetime, limit: int = SHOWN) -> list[EasyMatch]:
     # One-tap jobs first; both groups keep their best-first order.
     reasons = await _by_taste(session, user_id, list(jobs))
-    ordered = sorted(reasons, key=lambda j: by_hand_reason(jobs[j]) is not None)[:SHOWN]
+    ordered = sorted(reasons, key=lambda j: by_hand_reason(jobs[j]) is not None)[:limit]
     liked = set(await session.scalars(select(UserJobState.job_posting_id).where(
         UserJobState.user_id == user_id, UserJobState.job_posting_id.in_(ordered),
         UserJobState.state == UserJobStateValue.SHORTLISTED)))
     rows = await session.execute(
         select(JobPosting, Company.name, JobMatch.score, JobMatch.explanation)
-        .join(JobMatch, JobMatch.job_posting_id == JobPosting.id)
+        .outerjoin(JobMatch, JobMatch.job_posting_id == JobPosting.id)
         .outerjoin(Company, Company.id == JobPosting.company_id)
         .where(JobPosting.id.in_(ordered)).order_by(JobMatch.created_at))
     found: dict[uuid.UUID, EasyMatch] = {}
     for job, company, score, why in rows:
         reason = by_hand_reason(jobs[job.id])
+        why = why or {}  # not scored yet
         found[job.id] = EasyMatch(
             job_id=job.id, title=job.title, company=company, location=job.location,
             remote_type=job.remote_type, salary_min=job.salary_min, salary_max=job.salary_max,
@@ -246,8 +297,8 @@ async def overview(session: AsyncSession, user_id: uuid.UUID,
                    now: datetime | None = None) -> EasyApplyOut:
     now = now or datetime.now(UTC)
     prefs = await _prefs(session, user_id)
-    jobs = await _open_jobs(session, prefs, now)
-    matches = await _matches(session, user_id, jobs, now)
+    jobs = await offered_jobs(session, prefs, now)
+    matches = await describe(session, user_id, jobs, now)
     verified = await session.scalar(select(func.count()).select_from(ProfileFact).where(
         ProfileFact.user_id == user_id, ProfileFact.status == FactStatus.VERIFIED))
     return EasyApplyOut(
@@ -271,16 +322,24 @@ def _check_switches(prefs: UserPreferences) -> None:
 
 
 async def claim(session: AsyncSession, user_id: uuid.UUID, job_ids: Sequence[uuid.UUID],
-                now: datetime | None = None) -> EasyApplyStarted:
+                now: datetime | None = None, *,
+                review_first: Sequence[uuid.UUID] = ()) -> EasyApplyStarted:
     """Accept the jobs that may start now, creating their applications, and say why not for
-    the rest. The caller commits, then queues one run per accepted job."""
+    the rest. The caller commits, then queues one run per accepted job.
+
+    A listed job outside the user's rules may be applied to when they pick it themselves, but
+    it always waits for Send: the rules say what may go out unseen. So do the jobs in
+    `review_first`, and any application that was promised a check before."""
     now = now or datetime.now(UTC)
     prefs = await _prefs(session, user_id)
     _check_switches(prefs)
     # One claim per user at a time, so two quick taps cannot both take the last slot.
     await session.execute(select(func.pg_advisory_xact_lock(
         func.hashtext(f"easy-apply:{user_id}"))))
-    offered = await _open_jobs(session, prefs, now)
+    offered = await offered_jobs(session, prefs, now)
+    listed: dict[uuid.UUID, str] = {}
+    if any(j not in offered for j in job_ids):
+        listed = await outside_jobs(session, user_id, offered, now)
     slots = prefs.daily_application_limit - await auto_prepare.used_today(session, now)
     out = EasyApplyStarted(started=[], skipped=[])
 
@@ -288,6 +347,7 @@ async def claim(session: AsyncSession, user_id: uuid.UUID, job_ids: Sequence[uui
         out.skipped.append(Skipped(job_id=job_id, reason=reason))
 
     for job_id in dict.fromkeys(job_ids):
+        item = None
         app = await session.scalar(select(Application).where(
             Application.user_id == user_id, Application.job_posting_id == job_id))
         if app is not None:
@@ -299,6 +359,8 @@ async def claim(session: AsyncSession, user_id: uuid.UUID, job_ids: Sequence[uui
             url = (job.apply_url if job else None) or ""
         elif job_id in offered:
             url = offered[job_id]
+        elif job_id in listed:
+            url = listed[job_id]
         else:
             skip(job_id, "This job is no longer available, or you already applied to the "
                          "same role.")
@@ -312,9 +374,15 @@ async def claim(session: AsyncSession, user_id: uuid.UUID, job_ids: Sequence[uui
         else:
             slots -= 1
             app = app or await apps.get_or_create(session, user_id, job_id, "user")
-            apps.note(session, app, "user", {apps.REQUESTED: "easy apply"})
+            check = (job_id in review_first or (item is None and job_id in listed)
+                     or await apps.promised(session, app.id, apps.CHECK_FIRST,
+                                            apps.CHECK_DOCUMENTS))
+            apps.note(session, app, "user", {apps.REQUESTED: "easy apply",
+                                             **({apps.CHECK_FIRST: True} if check else {})})
             await session.flush()
             out.started.append(job_id)
+            if check:
+                out.review_first.append(job_id)
     return out
 
 
@@ -338,6 +406,21 @@ async def claim_send(session: AsyncSession, user_id: uuid.UUID, app_id: uuid.UUI
     if approval.snapshot_hash != preview_hash:
         raise ConflictError("The form changed since you opened it. Check it again.")
     apps.note(session, app, "user", {apps.REQUESTED: "send"})
+
+
+async def applied_by_hand(session: AsyncSession, user_id: uuid.UUID,
+                          job_id: uuid.UUID) -> Application:
+    if await session.get(UserJobState, (user_id, job_id)) is None:
+        raise NotFoundError("Job not found")
+    app = await apps.get_or_create(session, user_id, job_id, "user")
+    await session.flush()
+    owner = f"user:{user_id}"
+    if not await apps.acquire_lock(session, app.id, owner):
+        raise ConflictError("The agents are working on this application. Try again shortly.")
+    await apps.mark_applied_manually(session, app, {"via": "dashboard"})
+    await apps.drop_pending_requests(session, app.id)
+    await apps.release_lock(session, app.id, owner)
+    return app
 
 
 async def skip(session: AsyncSession, user_id: uuid.UUID, app_id: uuid.UUID) -> Application:

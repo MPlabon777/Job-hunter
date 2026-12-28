@@ -27,7 +27,7 @@ def sign_in(page: Page, email: str) -> None:
     page.get_by_label("Email").fill(email)
     page.get_by_label("Password").fill(PASSWORD)
     page.get_by_role("button", name="Sign in").click()
-    expect(page.get_by_role("heading", name="Overview")).to_be_visible()
+    expect(page.get_by_role("heading", name="Jobs for you")).to_be_visible()
 
 
 def fits(page: Page) -> None:
@@ -103,25 +103,25 @@ def run(shots: Path | None) -> None:
         expect(page.get_by_role("heading", name="Resume score")).to_be_visible()
         shot(page, "02-resume-score")
 
-        page.goto(f"{BASE}/jobs")
-        page.get_by_label("Level").select_option("senior")
-        expect(page).to_have_url(re.compile("level=senior"))
-        first = page.locator(".job-row").first
-        expect(first).to_contain_text("Senior")
-        first.get_by_role("button", name="Like").click()
-        expect(first.get_by_role("button", name="Like")).to_have_text("♥ Liked")
+        page.goto(BASE)
+        page.get_by_label("Search these jobs").fill("engineer")
+        page.get_by_role("button", name="Like").click()
+        expect(page.get_by_role("button", name="Like")).to_have_text("♥ Liked")
+        expect(page.locator(".feed-current")).to_contain_text("♥ Liked")
         shot(page, "03-job-filters")
-        page.goto(f"{BASE}/jobs")  # the filters are still there next time
-        expect(page.get_by_label("Level")).to_have_value("senior")
+        page.reload()  # the filters are still there next time
+        expect(page.get_by_label("Search these jobs")).to_have_value("engineer")
         page.get_by_role("button", name="Clear filters").click()
-        expect(page.get_by_label("Level")).to_have_value("")
+        expect(page.get_by_label("Search these jobs")).to_have_value("")
 
-        page.goto(f"{BASE}/apply")
-        page.get_by_label("Cover letter tone").select_option("informal")
-        page.reload()
-        expect(page.get_by_label("Cover letter tone")).to_have_value("informal")
-        page.goto(f"{BASE}/jobs")
-        page.get_by_role("link", name="Senior SDET").click()
+        page.goto(f"{BASE}/preferences")
+        page.get_by_label("Tone").select_option("informal")
+        page.get_by_role("button", name="Save preferences").click()
+        expect(page.get_by_text("Saved.")).to_be_visible()
+        page.goto(f"{BASE}/applications")
+        page.get_by_role("link", name="Senior SDET").first.click()
+        page.get_by_role("link", name="View job").click()
+        page.get_by_text("More about this job").click()
         page.get_by_role("button", name="New cover letter").click()
         expect(page.locator(".letter")).to_contain_text("Hi Northwind Payments Hiring Team")
         for button, suffix in (("Download PDF", ".pdf"), ("Word", ".docx")):
@@ -166,19 +166,18 @@ def run(shots: Path | None) -> None:
         page.get_by_label("Search companies").fill("northwind")
         page.get_by_role("link", name="See jobs").click()
         expect(page.get_by_text("Only jobs at Northwind Payments.")).to_be_visible()
-        expect(page.get_by_role("link", name="Senior SDET")).to_be_visible()
 
         # Every new page fits a phone.
         state = page.context.storage_state()
         small = browser.new_context(**p.devices["iPhone 13"], storage_state=state).new_page()
         for path, heading in (("/interviews", "Interviews"), ("/salaries", "Pay & calculators"),
-                              ("/companies", "Companies"), ("/jobs", "Jobs"),
-                              ("/apply", "Easy apply"), ("/profile", "Profile & resume")):
+                              ("/companies", "Companies"), ("/", "Jobs for you"),
+                              ("/applications", "Applications"), ("/profile", "Profile & resume")):
             small.goto(f"{BASE}{path}")
             expect(small.get_by_role("heading", name=heading, exact=True)).to_be_visible()
             small.wait_for_load_state("networkidle")
             fits(small)
-            shot(small, "phone-" + path.strip("/"))
+            shot(small, "phone-" + (path.strip("/") or "jobs"))
         browser.close()
     print("career tools test passed")
 

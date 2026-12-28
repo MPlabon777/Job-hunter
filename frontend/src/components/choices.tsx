@@ -1,6 +1,6 @@
 import type { Tone } from "@/lib/types";
 
-/** A like keeps the job on the liked list and moves similar jobs up in Easy apply. */
+/** A like keeps the job on the liked list and moves similar jobs up the list. */
 export function LikeButton({ liked, name, onClick, small = false }: {
   liked: boolean; name: string; onClick: () => void; small?: boolean;
 }) {

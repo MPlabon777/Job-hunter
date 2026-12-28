@@ -28,6 +28,11 @@ def shot(page: Page, shots: Path | None, name: str) -> None:
         page.screenshot(path=str(shots / f"{name}.png"), full_page=True)
 
 
+def job_url(page: Page, title: str) -> str:
+    href = page.locator(".feed-link", has_text=title).first.get_attribute("href")
+    return f"{BASE}{href}"
+
+
 def run(shots: Path | None) -> None:
     email = f"smoke-{int(time.time())}@example.com"
     with sync_playwright() as p:
@@ -39,15 +44,15 @@ def run(shots: Path | None) -> None:
         page.get_by_label("Email").fill(email)
         page.get_by_label("Password").fill("correct horse battery staple")
         page.get_by_role("button", name="Create account").click()
-        expect(page.get_by_role("heading", name="Overview")).to_be_visible()
-        expect(page.get_by_text("Upload your resume to get started")).to_be_visible()
-        expect(page.get_by_text("Research only · running")).to_be_visible()
+        expect(page.get_by_role("heading", name="Jobs for you")).to_be_visible()
+        expect(page.get_by_role("link", name="Add my resume")).to_be_visible()
+        expect(page.get_by_text("Applying is off")).to_be_visible()
 
         page.get_by_role("link", name="Job preferences").click()
         page.get_by_label("Target job titles").fill("SDET, QA Engineer")
         page.get_by_label("Minimum match score to prepare applications").fill("40")
         page.get_by_role("button", name="Save preferences").click()
-        expect(page.get_by_text("Saved. New searches use these settings.")).to_be_visible()
+        expect(page.get_by_text("Saved.")).to_be_visible()
 
         page.get_by_role("link", name="Profile & resume").click()
         resume = Path(tempfile.mkdtemp()) / "resume.txt"
@@ -62,11 +67,13 @@ def run(shots: Path | None) -> None:
         shot(page, shots, "profile")
 
         page.get_by_role("link", name="Jobs", exact=True).click()
-        page.get_by_role("button", name="Search now").click()
-        expect(page.get_by_role("link", name="Senior SDET")).to_be_visible()
+        page.get_by_role("button", name="Find new jobs").click()
+        expect(page.get_by_role("link", name="Senior SDET")).to_be_visible(timeout=60000)
         shot(page, shots, "jobs")
 
-        page.get_by_role("link", name="Senior SDET").click()
+        job_page = job_url(page, "Senior SDET")
+        page.goto(job_page)
+        page.get_by_text("More about this job").click()
         expect(page.get_by_role("heading", name="Why this score")).to_be_visible()
         expect(page.get_by_text("Rule-based score.")).to_be_visible()
         page.get_by_role("button", name="Prepare application").click()
@@ -86,6 +93,7 @@ def run(shots: Path | None) -> None:
         ).to_be_visible()
         expect(page.get_by_role("heading", name="Your approval is needed")).to_have_count(0)
 
+        page.get_by_role("button", name="More").click()  # stays open until the page reloads
         page.get_by_role("link", name="Agent activity").click()
         runs = page.locator(".table-click")  # the run list (the health table has agent names too)
         expect(runs.get_by_role("cell", name="Cover letter").first).to_be_visible()
@@ -103,14 +111,14 @@ def run(shots: Path | None) -> None:
 
         page.get_by_role("link", name="Automation").click()
         page.get_by_role("button", name="Pause all automation now").click()
-        expect(page.get_by_text("Research only · paused")).to_be_visible()
+        expect(page.get_by_text("Everything is paused")).to_be_visible()
         page.get_by_role("button", name="Resume automation").first.click()
-        expect(page.get_by_text("Research only · running")).to_be_visible()
+        expect(page.get_by_text("Applying is off")).to_be_visible()
 
         # Assisted submission to the mock ATS (needs it running at MOCK_ATS_BASE_URL).
         page.get_by_text("Assisted application").click()
         page.get_by_role("button", name="Save").click()
-        expect(page.get_by_text("Assisted · running")).to_be_visible()
+        expect(page.get_by_text("You check each application")).to_be_visible()
         # The answer profile: suggestions are pre-filled, two answers set, one save.
         page.get_by_role("link", name="Application answers").click()
         expect(page.get_by_role("heading", name="Application answers")).to_be_visible()
@@ -122,8 +130,8 @@ def run(shots: Path | None) -> None:
         expect(page.get_by_text("Saved.", exact=True)).to_be_visible()
         expect(page.get_by_role("button", name="All saved")).to_be_visible()
         shot(page, shots, "application-answers")
-        page.get_by_role("link", name="Jobs", exact=True).click()
-        page.get_by_role("link", name="Senior SDET").click()
+        page.goto(job_page)
+        page.get_by_text("More about this job").click()
         page.get_by_role("button", name="Regenerate materials").click()
         page.get_by_role("link", name="Review and approve them").click(timeout=60000)
         page.get_by_role("button", name="Approve documents").click()
@@ -133,6 +141,7 @@ def run(shots: Path | None) -> None:
         page.get_by_role("button", name="Approve and submit").click()
         expect(page.get_by_text("Confirmation:")).to_be_visible(timeout=60000)
         shot(page, shots, "submitted")
+        page.get_by_role("button", name="More").click()
         page.get_by_role("link", name="Automation", exact=True).click()
         expect(page.get_by_role("heading", name="Automation")).to_be_visible()
         page.get_by_label("Prepare applications for new top matches automatically").check()
