@@ -183,6 +183,28 @@ async def test_captcha_stops_and_asks_the_user(client: httpx.AsyncClient, ats_ur
     assert mock_ats.SUBMISSIONS == []
 
 
+async def test_browser_refusal_hands_the_job_to_the_user(client: httpx.AsyncClient,
+                                                       ats_url: str) -> None:
+    auth = await _user_with_job(client, ats_url, "refuse-1", mode="autonomous")
+    out = await _to_documents_approved(client, auth)
+    # The site answered the click with "use a different browser": not applied, not retried,
+    # and handed to the user's own Chrome.
+    assert out["status"] == "halted"
+    assert "different browser" in out["halt_reason"]
+    assert "your own Chrome" in out["halt_reason"]
+    assert out["application"]["status"] == "ready_to_submit"
+    detail = (await client.get(f"/api/v1/applications/{out['application']['id']}",
+                               headers=auth["headers"])).json()
+    approval = detail["approvals"][0]
+    assert approval["kind"] == "manual_action"
+    assert approval["payload_snapshot"]["blocker"] == "browser_refused"
+    assert approval["payload_snapshot"]["url"].endswith("/jobs/refuse-1")
+    statuses = [e["to_status"] for e in detail["events"]]
+    assert statuses[-2:] == ["submitting", "ready_to_submit"]
+    assert "applied" not in statuses and "submission_uncertain" not in statuses
+    assert mock_ats.SUBMISSIONS == []
+
+
 async def test_unknown_required_question_is_escalated(client: httpx.AsyncClient,
                                                       ats_url: str) -> None:
     auth = await _user_with_job(client, ats_url, "custom-1", mode="autonomous")

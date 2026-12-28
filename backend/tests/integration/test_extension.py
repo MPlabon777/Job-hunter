@@ -402,6 +402,46 @@ async def test_general_answers_for_common_questions(client: httpx.AsyncClient) -
     assert "q_why" in {e["name"] for e in off["escalations"]}
 
 
+async def test_written_questions_are_drafted_only_from_verified_facts(
+        client: httpx.AsyncClient) -> None:
+    auth = await ready_user(client, search=False)
+    h = auth["headers"]
+    await _profile(client, h)
+    job_id = (await _resolve(client, h)).json()["job_id"]
+    facts = [f["payload"].get("text", "") for f in
+             (await client.get("/api/v1/profile/facts", headers=h)).json()
+             if f["kind"] == "bullet"]
+    fields = [
+        {"name": "q_frame", "label": "Tell us about a time you improved a test automation "
+         "framework.", "kind": "textarea", "required": True},
+        {"name": "q_mentor", "label": "How do you approach mentoring junior engineers?",
+         "kind": "textarea", "max_length": 200},
+        {"name": "q_kafka", "label": "Describe a time you designed a Kafka consumer test "
+         "harness.", "kind": "textarea", "required": True},
+        {"name": "q_food", "label": "What is your favorite food and why?", "kind": "textarea",
+         "required": True},
+        {"name": "q_links", "label": "Please share links to your work", "kind": "textarea"},
+    ]
+    r = await client.post("/api/v1/extension/fill-plan", headers=h, json={
+        "job_id": job_id, "page_url": PAGE, "fields": fields})
+    assert r.status_code == 200, r.text
+    plan = r.json()
+    values = {v["name"]: v for v in plan["values"]}
+    frame = values["q_frame"]
+    assert frame["source"] == "drafted_answer"
+    # Its only experience claims are verified bullets, quoted as they are.
+    assert any(t and t.rstrip(".") in frame["value"] for t in facts), frame["value"]
+    assert "Playwright" in frame["value"]
+    assert len(values["q_mentor"]["value"]) <= 200
+    assert "Mentored" in values["q_mentor"]["value"]
+    # Not covered by the facts: left for the user, saying why.
+    reasons = {e["name"]: e["reason"] for e in plan["escalations"]}
+    assert "q_kafka" not in values and "Kafka" in reasons["q_kafka"]
+    assert "q_food" not in values and "doesn't clearly cover" in reasons["q_food"]
+    assert "q_links" not in values  # wants links, not prose
+    assert any("Drafted 2 written answers" in n for n in plan["notes"])
+
+
 async def test_saved_self_identification_answers_are_used(client: httpx.AsyncClient) -> None:
     auth = await ready_user(client, search=False)
     h = auth["headers"]

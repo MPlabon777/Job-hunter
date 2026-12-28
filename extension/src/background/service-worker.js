@@ -60,6 +60,19 @@ const handlers = {
     const key = `tab:${sender.tab.id}`;
     return (await chrome.storage.session.get(key))[key] || null;
   },
+  // A submit the user made in this tab that is not recorded yet (see content.js).
+  tabPendingGet: async (_m, sender) => {
+    if (!sender.tab) return null;
+    const key = `pending:${sender.tab.id}`;
+    return (await chrome.storage.session.get(key))[key] || null;
+  },
+  tabPendingSet: async (m, sender) => {
+    if (!sender.tab) return null;
+    const key = `pending:${sender.tab.id}`;
+    if (m.pending) await chrome.storage.session.set({ [key]: m.pending });
+    else await chrome.storage.session.remove(key);
+    return null;
+  },
   tabJobSet: async (m, sender) => {
     if (!sender.tab) return null;
     const key = `tab:${sender.tab.id}`;
@@ -86,5 +99,5 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-  chrome.storage.session.remove(`tab:${tabId}`).catch(() => {});
+  chrome.storage.session.remove([`tab:${tabId}`, `pending:${tabId}`]).catch(() => {});
 });

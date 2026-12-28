@@ -5,7 +5,8 @@
   "description": "Job-Hunter Autofill: Chrome extension (Manifest V3)",
   "scripts": {
     "test": "node --test test/*.test.js",
-    "check": "node --check src/background/api.js && node --check src/background/service-worker.js && node --check src/content/formkit.js && node --check src/content/panel.js && node --check src/content/content.js && node --check src/popup/popup.js"
+    "check": "node --check src/background/api.js && node --check src/background/service-worker.js && node --check src/content/formkit.js && node --check src/content/panel.js && node --check src/content/content.js && node --check src/popup/popup.js",
+    "package": "python3 scripts/package.py"
   },
   "devDependencies": {
     "jsdom": "^26.1.0"

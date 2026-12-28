@@ -72,6 +72,11 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+      - run: npm run package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: job-hunter-autofill
+          path: extension/dist/*.zip
 
   e2e:
     # Whole stack in one runner: API, mock ATS and the built dashboard, driven by a browser.

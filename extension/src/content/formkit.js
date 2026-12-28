@@ -866,9 +866,49 @@
     return marked;
   }
 
+  // A site refusing the submission or the browser ("We couldn't process your request.
+  // Please access the application from a different browser and try again.").
+  const REFUSED = /\b(from|use|using|try|switch to|open (it|this) in) (a |an )?(different|another|other|supported) browser\b(?!s)|(unusual|suspicious|automated) (traffic|activity|requests|queries)|(bot|automation|automated access) (was )?detected|verify (that )?you are (a )?human|are you a robot|access (to this page )?(has been )?denied/i;
+
+  /** The sentence(s) of page text that refuse the submission, or ''. */
+  function refusalIn(text) {
+    const t = clean(text || '');
+    if (!REFUSED.test(t)) return '';
+    const sentences = t.split(/(?<=[.!?])\s+/);
+    const i = sentences.findIndex((x) => REFUSED.test(x));
+    // The sentence before usually says what happened ("We couldn't process your request.").
+    return sentences.slice(Math.max(0, i - 1), i + 1).join(' ').slice(0, 240);
+  }
+
+  /**
+   * Outline answers Job-Hunter drafted for written questions, so the user reads and edits
+   * them before submitting. The outline goes once the user types in the field.
+   */
+  function markDraft(root, names) {
+    const marked = [];
+    for (const name of names || []) {
+      const el = find(root, name)[0];
+      if (!el) continue;
+      el.style.outline = '2px dashed #2563eb';
+      el.style.outlineOffset = '2px';
+      el.setAttribute('title', 'Job-Hunter draft from your verified experience: check and edit it');
+      el.setAttribute('data-jh-draft', '1');
+      if (!el.__jhDraftWatch) {
+        el.__jhDraftWatch = true;
+        el.addEventListener('input', (e) => {
+          if (!e.isTrusted) return;
+          el.style.outline = '';
+          el.removeAttribute('data-jh-draft');
+        });
+      }
+      marked.push(name);
+    }
+    return marked;
+  }
+
   return {
     KEY_ATTR, extractFields, findApplicationForm, isJobPage, jobRefOf, hasCaptcha, readJob, companyFromUrl,
-    applyValues, applyAll, readComboOptions, isCombobox, attachFile, markForUser, labelFor,
+    applyValues, applyAll, readComboOptions, isCombobox, attachFile, markForUser, markDraft, refusalIn, labelFor,
     waitForSettle, clearedValues, fileCleared, jsonLdJob, answerOf,
   };
 });
