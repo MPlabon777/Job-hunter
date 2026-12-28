@@ -6,6 +6,19 @@ import { useAction } from "@/components/useApi";
 import { api, download } from "@/lib/api";
 import type { CoverLetter, ResumeBullet, ResumeVersion } from "@/lib/types";
 
+/** The same document as PDF or Word. */
+export function Downloads({ path, name }: { path: string; name: string }) {
+  const { busy, error, run } = useAction();
+  const get = (format: "pdf" | "docx") => void run(() => download(`${path}?format=${format}`, `${name}.${format}`));
+  return (
+    <>
+      <button className="btn btn-s btn-ghost" disabled={busy} onClick={() => get("pdf")}>{busy ? "Preparing…" : "Download PDF"}</button>
+      <button className="btn btn-s btn-ghost" disabled={busy} onClick={() => get("docx")}>Word</button>
+      <ErrorBox error={error} />
+    </>
+  );
+}
+
 function Bullets({ items }: { items: ResumeBullet[] }) {
   return (
     <ul>
@@ -75,7 +88,7 @@ export function ResumeVersionCard({ version, onChange, decide = true }: {
   return (
     <Card title={<>Tailored resume <StatusBadge status={version.status} /></>} actions={<>
       {decide && <Decision path={`/resume-versions/${version.id}/decision`} status={version.status} onDone={onChange} />}
-      <button className="btn btn-s btn-ghost" onClick={() => void download(`/resume-versions/${version.id}/download`, `resume-${version.id}.docx`)}>Download .docx</button>
+      <Downloads path={`/resume-versions/${version.id}/download`} name="resume" />
     </>}>
       <p className="small muted">
         Built from {version.fact_ids.length} verified facts{version.model ? `, wording checked after ${version.model} edits` : ", verified wording only"}.
@@ -100,7 +113,7 @@ export function CoverLetterCard({ letter, onChange, decide = true, editable = tr
     <Card title={<>Cover letter <StatusBadge status={letter.status} /></>} actions={<>
       {decide && !editing && <Decision path={`/cover-letters/${letter.id}/decision`} status={letter.status} onDone={() => onChange()} />}
       {editable && !editing && <button className="btn btn-s btn-ghost" onClick={() => setEditing(true)}>Edit</button>}
-      <button className="btn btn-s btn-ghost" onClick={() => void download(`/cover-letters/${letter.id}/download`, `cover-letter-${letter.id}.docx`)}>Download .docx</button>
+      <Downloads path={`/cover-letters/${letter.id}/download`} name="cover-letter" />
     </>}>
       <p className="small muted">
         {letter.model === "user-edit" ? "Your edited version." : letter.model ? `Written with ${letter.model} and checked against your verified facts.` : "Rule-based letter from your verified facts."}

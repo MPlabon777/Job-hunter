@@ -30,6 +30,8 @@ from app.db.models import (
     ApprovalRequest,
     AuditEvent,
     CoverLetter,
+    Interview,
+    InterviewPrep,
     JobAnalysis,
     JobMatch,
     Notification,
@@ -55,6 +57,7 @@ EXPORT_TABLES: list[tuple[str, type[Base]]] = [
     ("job_analyses", JobAnalysis), ("applications", Application),
     ("application_events", ApplicationEvent), ("application_answers", ApplicationAnswer),
     ("approval_requests", ApprovalRequest), ("agent_runs", AgentRun),
+    ("interviews", Interview), ("interview_preps", InterviewPrep),
     ("notifications", Notification), ("audit_events", AuditEvent),
 ]
 

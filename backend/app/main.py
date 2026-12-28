@@ -12,7 +12,9 @@ from app.api.v1 import (
     documents,
     easy_apply,
     extension,
+    interviews,
     jobs,
+    market,
     notifications,
     preferences,
     profile,
@@ -45,7 +47,8 @@ def create_app() -> FastAPI:
 
     v1 = APIRouter(prefix="/api/v1")
     for module in (auth, profile, answers, preferences, resumes, jobs, documents, applications,
-                   notifications, system, account, extension, easy_apply):
+                   notifications, system, account, extension, easy_apply,
+                   interviews, market):
         v1.include_router(module.router)
     app.include_router(v1)
 

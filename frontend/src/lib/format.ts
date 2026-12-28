@@ -15,6 +15,11 @@ export function dateTime(iso: string | null | undefined): string {
   return iso ? new Date(iso).toLocaleString() : "";
 }
 
+/** "Tue, Jan 5, 3:00 PM" in the reader's time zone. */
+export function whenShort(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
 export function salary(min: string | null, max: string | null, currency: string | null): string | null {
   if (!min && !max) return null;
   const fmt = (v: string) => Math.round(Number(v) / 1000) + "k";

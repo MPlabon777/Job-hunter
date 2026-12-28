@@ -12,9 +12,10 @@ from app.core.config import get_settings
 from app.core.errors import NotFoundError, ValidationFailed
 from app.core.ids import uuid7
 from app.core.logging import get_logger
-from app.db.models import Resume, UserProfile
+from app.db.models import JobPosting, Resume, UserProfile
 from app.documents.parser import ParsedFact, parse_blocks
 from app.documents.readers import DOCX_TYPE, PDF_TYPE, read_document, sniff_content_type
+from app.documents.render import render_resume_docx
 from app.services import audit, facts
 from app.services.storage import Storage
 
@@ -54,6 +55,25 @@ async def upload(
     await audit.record(session, action="resume.upload", user_id=user_id, ip=ip,
                        target_type="resume", target_id=resume_id,
                        details={"size_bytes": len(data), "content_type": content_type})
+    return resume
+
+
+async def from_profile(session: AsyncSession, storage: Storage, user_id: uuid.UUID,
+                       ip: str | None) -> Resume:
+    # The agents build on services, so this one is imported where it is used.
+    from app.agents.common.profile import load_profile
+    from app.agents.resume.agent import build_content
+
+    profile = await load_profile(session, user_id)
+    if not profile.name:
+        raise ValidationFailed("Add your name first")
+    if not profile.jobs and not profile.bullets:
+        raise ValidationFailed("Add at least one job first")
+    # No posting to aim at: every section in its normal order.
+    general = JobPosting(id=uuid7(), title="", required_skills=[], description_text="")
+    resume = await upload(session, storage, user_id, "resume.docx",
+                          render_resume_docx(build_content(profile, general)), ip)
+    resume.parsed_at = datetime.now(UTC)  # its facts are already in the profile
     return resume
 
 

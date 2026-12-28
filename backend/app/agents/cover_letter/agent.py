@@ -17,7 +17,7 @@ from app.agents.common.profile import CandidateProfile, load_profile
 from app.agents.resume.agent import _relevance
 from app.core.ids import uuid7
 from app.db.enums import DocumentStatus
-from app.db.models import Company, CoverLetter, JobPosting
+from app.db.models import Company, CoverLetter, JobPosting, UserPreferences
 from app.documents.render import contact_line, render_letter_docx
 from app.documents.validator import check_against_sources
 from app.llm.provider import LLMProvider, LLMUnavailable
@@ -27,10 +27,36 @@ from app.services.storage import Storage
 PROMPT_VERSION = "cover-v1"
 
 
+# What each tone means, for the model, and the fixed phrases of the rule-based letter.
+TONES: dict[str, dict[str, str]] = {
+    "informal": {
+        "guide": "informal: warm and conversational, contractions welcome, still professional",
+        "greeting": "Hi {to},", "to": "Hiring Team", "opening": "I'd love to join as your",
+        "examples": "A few things I've done recently:",
+        "closing": "I'd love to talk about how I can help {company}. Thanks for reading!",
+        "sign_off": "Best,"},
+    "neutral": {
+        "guide": "neutral: plain, confident and professional",
+        "greeting": "Dear {to},", "to": "Hiring Team", "opening": "I am applying for the",
+        "examples": "A few examples from my recent work:",
+        "closing": "I would welcome the chance to bring this experience to {company}. Thank "
+                   "you for your time and consideration.",
+        "sign_off": "Sincerely,"},
+    "formal": {
+        "guide": "formal: courteous and traditional, no contractions",
+        "greeting": "Dear {to},", "to": "Hiring Committee",
+        "opening": "I am writing to express my interest in the",
+        "examples": "The following examples illustrate my recent work:",
+        "closing": "I would be grateful for the opportunity to discuss my application with "
+                   "{company}. Thank you for your consideration.",
+        "sign_off": "Yours faithfully,"},
+}
+
+
 class CoverLetterInput(BaseModel):
     user_id: uuid.UUID
     job_id: uuid.UUID
-    tone: str = "professional"
+    tone: str | None = None  # None: the tone in the user's preferences
     max_words: int = Field(default=300, ge=120, le=600)
     use_llm: bool = True
 
@@ -55,23 +81,25 @@ def _top_bullets(profile: CandidateProfile, job: JobPosting, n: int = 3) -> list
 
 
 def deterministic_letter(profile: CandidateProfile, job: JobPosting,
-                         company: str | None) -> str:
+                         company: str | None, tone: str = "neutral") -> str:
+    words = TONES.get(tone, TONES["neutral"])
     have = set(profile.skills)
     matched = [s for s in job.required_skills
                if s in have or EQUIVALENTS.get(s, set()) & have][:6]
     bullets = _top_bullets(profile, job)
-    lines = [f"Dear {company} Hiring Team," if company else "Dear Hiring Team,",
-             f"I am applying for the {job.title} role. "
+    lines = [words["greeting"].format(to=f"{company} {words['to']}" if company
+                                      else words["to"]),
+             f"{words['opening']} {job.title}"
+             + (". " if tone == "informal" else " role. ")
              + (f"My background in {', '.join(matched[:-1])} and {matched[-1]} matches what "
                 "the posting asks for." if len(matched) > 1 else
                 f"My experience with {matched[0]} matches what the posting asks for."
                 if matched else "My experience lines up with the work this role describes.")]
     if bullets:
-        lines.append("A few examples from my recent work:\n"
+        lines.append(words["examples"] + "\n"
                      + "\n".join(f"- {b.text}" for b in bullets))
-    lines.append(f"I would welcome the chance to bring this experience to "
-                 f"{company or 'your team'}. Thank you for your time and consideration.")
-    lines.append(f"Sincerely,\n{profile.name or ''}".strip())
+    lines.append(words["closing"].format(company=company or "your team"))
+    lines.append(f"{words['sign_off']}\n{profile.name or ''}".strip())
     return "\n\n".join(lines)
 
 
@@ -87,7 +115,9 @@ async def run(
     if not profile.bullets:
         raise ValueError("Verify your resume facts before generating a cover letter")
     bullets = _top_bullets(profile, job, 5)
-    text = deterministic_letter(profile, job, company)
+    prefs = await session.get(UserPreferences, inp.user_id)
+    tone = inp.tone or (prefs.cover_letter_tone if prefs else "neutral")
+    text = deterministic_letter(profile, job, company, tone)
     fact_ids = [b.id for b in _top_bullets(profile, job)]
     out = CoverLetterOutput(cover_letter_id=uuid7(), used_llm=False, fact_ids=fact_ids)
     model = None
@@ -100,7 +130,8 @@ async def run(
                             "the candidate facts and the posting. Do not state facts about the "
                             "company beyond the posting. No numbers, tools or years that the "
                             "facts do not contain."),
-                    user=(f"TONE: {inp.tone}\nMAX WORDS: {inp.max_words}\n"
+                    user=(f"TONE: {TONES[tone]['guide'] if tone in TONES else tone}\n"
+                          f"MAX WORDS: {inp.max_words}\n"
                           f"COMPANY: {company or 'not stated'}\n"
                           f"ROLE: {job.title}\nPOSTING:\n{(job.description_text or '')[:5000]}\n"
                           f"\nCANDIDATE NAME: {profile.name}\nFACTS:\n{material}"),
@@ -144,7 +175,7 @@ async def run(
                           "wordprocessingml.document")
         session.add(CoverLetter(id=out.cover_letter_id, user_id=inp.user_id,
                                 job_posting_id=job.id, content=text, storage_key=key,
-                                fact_ids=out.fact_ids, tone=inp.tone, model=model,
+                                fact_ids=out.fact_ids, tone=tone, model=model,
                                 prompt_version=PROMPT_VERSION, status=DocumentStatus.DRAFT))
         rec.log(f"Drafted cover letter for {job.title} ({'AI' if out.used_llm else 'rule-based'})")
     return out

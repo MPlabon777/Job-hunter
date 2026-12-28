@@ -8,7 +8,7 @@ from sqlalchemy import Select, delete, func, or_, select
 from app.api.deps import CurrentUser, LLMDep, SessionDep
 from app.core.config import get_settings
 from app.core.errors import NotFoundError
-from app.db.enums import UserJobStateValue
+from app.db.enums import EmploymentType, UserJobStateValue
 from app.db.models import (
     AgentRun,
     Company,
@@ -34,6 +34,12 @@ from app.sources.normalize import normalize_company
 from app.sources.seed_companies import SEED_COMPANIES
 
 router = APIRouter(tags=["jobs"])
+# Seniority as job titles state it (whole words, PostgreSQL syntax).
+LEVEL_TITLES = {
+    "entry": r"\m(entry|junior|jr|intern|internship|graduate|trainee|apprentice)\M",
+    "senior": r"\m(senior|sr)\M",
+    "lead": r"\m(lead|staff|principal|manager|director|head|vp)\M",
+}
 
 
 def _base_query(user_id: uuid.UUID) -> Select:  # type: ignore[type-arg]
@@ -85,6 +91,11 @@ async def list_jobs(
     remote_type: Annotated[str | None, Query()] = None,
     source: Annotated[str | None, Query()] = None,
     posted_within_days: Annotated[int | None, Query(ge=1, le=90)] = None,
+    employment_type: Annotated[EmploymentType | None, Query()] = None,
+    level: Annotated[Literal["entry", "mid", "senior", "lead"] | None, Query()] = None,
+    min_salary: Annotated[int | None, Query(ge=0, le=10_000_000)] = None,
+    location: Annotated[str | None, Query(max_length=100)] = None,
+    company_id: Annotated[uuid.UUID | None, Query()] = None,
     include_closed: bool = False,
     sort: Literal["posted", "discovered", "score"] = "posted",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
@@ -108,6 +119,20 @@ async def list_jobs(
         query = query.where(JobSource.kind == source)
     if posted_within_days:
         query = query.where(JobPosting.posted_at >= now - timedelta(days=posted_within_days))
+    if employment_type:
+        query = query.where(JobPosting.employment_type == employment_type)
+    if level == "mid":  # a title that names no other level
+        for pattern in LEVEL_TITLES.values():
+            query = query.where(~JobPosting.title.regexp_match(pattern, flags="i"))
+    elif level:
+        query = query.where(JobPosting.title.regexp_match(LEVEL_TITLES[level], flags="i"))
+    if min_salary:  # jobs that can pay this much; ones that state no pay are left out
+        query = query.where(func.coalesce(JobPosting.salary_max, JobPosting.salary_min)
+                            >= min_salary)
+    if location:
+        query = query.where(JobPosting.location.icontains(location, autoescape=True))
+    if company_id:
+        query = query.where(JobPosting.company_id == company_id)
     order: Any = {
         "posted": JobPosting.posted_at.desc().nulls_last(),
         "discovered": JobPosting.discovered_at.desc(),

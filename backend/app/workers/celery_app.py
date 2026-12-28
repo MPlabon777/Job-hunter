@@ -30,6 +30,10 @@ celery_app.conf.update(
             "task": "app.workers.tasks.deliver_notifications",
             "schedule": 60.0,
         },
+        "interview-reminders": {
+            "task": "app.workers.tasks.remind_interviews",
+            "schedule": 10 * 60.0,
+        },
         "daily-digest": {
             "task": "app.workers.tasks.send_digests",
             "schedule": crontab(hour=8, minute=0),

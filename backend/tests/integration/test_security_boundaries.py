@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
-from tests.conftest import register_and_login
+from tests.conftest import act_as, register_and_login
 from tests.integration.agent_helpers import ready_user
 
 PUBLIC = {("POST", "/api/v1/auth/register"), ("POST", "/api/v1/auth/login"),
@@ -60,7 +60,8 @@ async def test_every_endpoint_requires_authentication(client: httpx.AsyncClient)
     assert checked == len(routes) - len(PUBLIC)
 
 
-async def _owner_ids(client: httpx.AsyncClient, auth: dict[str, Any]) -> dict[str, str]:
+async def _owner_ids(client: httpx.AsyncClient, auth: dict[str, Any],
+                     owner_conn: Any) -> dict[str, str]:
     h = auth["headers"]
     job = next(iter(auth["jobs"].values()))
     r = await client.post(f"/api/v1/jobs/{job['id']}/applications", headers=h,
@@ -71,15 +72,21 @@ async def _owner_ids(client: httpx.AsyncClient, auth: dict[str, Any]) -> dict[st
     notes = (await client.get("/api/v1/notifications", headers=h)).json()
     facts = (await client.get("/api/v1/profile/facts", headers=h)).json()
     assert runs and searches and notes and facts
-    return {"app_id": app["id"], "resume_id": auth["resume_id"],
+    interview_id = str(uuid.uuid4())
+    act_as(owner_conn, auth["user_id"])
+    owner_conn.execute(
+        "INSERT INTO interviews (id, user_id, application_id, starts_at, duration_minutes, kind) "
+        "VALUES (%s, %s, %s, now(), 45, 'video')", (interview_id, auth["user_id"], app["id"]))
+    return {"interview_id": interview_id, "app_id": app["id"], "resume_id": auth["resume_id"],
             "version_id": app["resume_version_id"], "letter_id": app["cover_letter_id"],
             "run_id": runs[0]["id"], "search_run_id": searches[0]["id"],
             "note_id": notes[0]["id"], "fact_id": facts[0]["id"]}
 
 
-async def test_no_route_reaches_another_users_data(client: httpx.AsyncClient) -> None:
+async def test_no_route_reaches_another_users_data(client: httpx.AsyncClient,
+                                                   owner_conn: Any) -> None:
     owner = await ready_user(client)
-    ids = await _owner_ids(client, owner)
+    ids = await _owner_ids(client, owner, owner_conn)
     other = await register_and_login(client, email="intruder@example.com")
     oh = other["headers"]
 
@@ -99,7 +106,7 @@ async def test_no_route_reaches_another_users_data(client: httpx.AsyncClient) ->
 
     # Lists show nothing of the owner's.
     for path in ("/applications", "/resumes", "/resume-versions", "/cover-letters",
-                 "/notifications", "/agent-runs", "/profile/facts", "/searches"):
+                 "/notifications", "/agent-runs", "/profile/facts", "/searches", "/interviews"):
         r = await client.get(f"/api/v1{path}", headers=oh)
         assert r.status_code == 200 and r.json() == [], path
 

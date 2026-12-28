@@ -34,6 +34,16 @@ async def upload_resume(
     return ResumeOut.model_validate(resume)
 
 
+@router.post("/from-profile", response_model=ResumeOut, status_code=status.HTTP_201_CREATED)
+async def build_resume(request: Request, user: CurrentUser, session: SessionDep,
+                       storage: StorageDep) -> ResumeOut:
+    """Make a resume from the verified facts alone, for someone who has no file to upload."""
+    resume = await resume_service.from_profile(session, storage, user.id, client_ip(request))
+    await session.commit()
+    await session.refresh(resume)
+    return ResumeOut.model_validate(resume)
+
+
 @router.get("", response_model=list[ResumeOut])
 async def list_resumes(user: CurrentUser, session: SessionDep) -> list[ResumeOut]:
     rows = await session.scalars(

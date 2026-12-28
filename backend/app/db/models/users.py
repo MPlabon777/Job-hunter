@@ -151,6 +151,9 @@ class UserPreferences(TimestampMixin, Base):
                                                             nullable=False)
     # Autonomous mode only: approve generated documents without asking. Off by default.
     auto_approve_documents: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Used for every generated letter unless another tone is asked for.
+    cover_letter_tone: Mapped[str] = mapped_column(String(20), default="neutral",
+                                                   server_default="neutral", nullable=False)
     max_auto_prepare_per_run: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
     score_weights: Mapped[dict[str, float]] = mapped_column(
         JSONB, default=lambda: dict(DEFAULT_SCORE_WEIGHTS), nullable=False

@@ -217,6 +217,19 @@ def deliver_notifications() -> int:
     return sum(asyncio.run(_deliver(u)) for u in asyncio.run(_active_user_ids()))
 
 
+async def _remind(user_id: str) -> int:
+    from app.services.interviews import remind
+
+    async with worker_session() as session:
+        return len(await remind(session, uuid.UUID(user_id)))
+
+
+@celery_app.task(name="app.workers.tasks.remind_interviews")
+def remind_interviews() -> int:
+    """A notification the day before each interview; delivery picks it up like any other."""
+    return sum(asyncio.run(_remind(u)) for u in asyncio.run(_active_user_ids()))
+
+
 async def _digest(user_id: str, period: str) -> bool:
     from app.services.notifications import send_digest
 

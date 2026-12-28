@@ -39,6 +39,7 @@ export interface ParseSummary {
   contact_fields_found: string[]; profile_fields_filled: string[]; unparsed_lines: number;
 }
 
+export type Tone = "informal" | "neutral" | "formal";
 export interface Preferences {
   target_titles: string[]; related_titles: string[]; preferred_industries: string[];
   locations: string[]; work_modes: string[]; employment_types: string[];
@@ -47,6 +48,7 @@ export interface Preferences {
   freshness_days: number; us_jobs_only: boolean; require_posting_date: boolean; excluded_title_words: string[]; automation_mode: AutomationMode; daily_application_limit: number;
   total_application_limit: number | null; automation_paused: boolean;
   score_weights: Record<string, number>; notification_settings: Record<string, unknown>;
+  cover_letter_tone: Tone;
 }
 export interface AutomationState {
   automation_mode: AutomationMode; automation_paused: boolean;
@@ -57,7 +59,7 @@ export interface AutomationState {
 }
 export interface NotificationSettings {
   email_enabled: boolean; email_types: string[]; digest: "off" | "daily" | "weekly";
-  push_types: string[];
+  push_types: string[]; interview_reminders: boolean;
 }
 export interface PushSettings { configured: boolean; host: string | null; protected: boolean }
 export interface AgentHealth {
@@ -197,7 +199,7 @@ export interface EasyMatch {
   remote_type: string | null; salary_min: string | null; salary_max: string | null;
   salary_currency: string | null; freshness: string; score: number | null;
   matched: string[]; not_shown: string[]; one_tap: boolean; by_hand_reason: string | null;
-  apply_url: string;
+  apply_url: string; liked: boolean; like_reasons: string[];
 }
 export interface EasyItem {
   application_id: string; job_id: string; title: string; company: string | null;
@@ -208,5 +210,34 @@ export interface EasyApply {
   mode: AutomationMode; paused: boolean; sends_unseen: boolean; has_verified_facts: boolean;
   live_submission_enabled: boolean; used_today: number; daily_limit: number;
   matches: EasyMatch[]; more_matches: number; items: EasyItem[];
+  cover_letter_tone: Tone;
 }
 export interface EasyStarted { started: string[]; skipped: { job_id: string; reason: string }[] }
+
+export interface Interview {
+  id: string; application_id: string; job_id: string; job_title: string; company: string | null;
+  status: ApplicationStatus; starts_at: string; duration_minutes: number; kind: string;
+  place: string | null; notes: string | null;
+}
+export interface PrepQuestion {
+  question: string; why: string; group: "skills" | "gaps" | "about you" | "this job";
+  evidence: { fact_id: string; text: string }[]; talking_point: string | null; tip: string | null;
+}
+export interface Prep {
+  job_id: string; questions: PrepQuestion[]; ask_them: string[]; model: string | null;
+  created_at: string;
+}
+export interface PracticeFeedback { good: string[]; improve: string[]; used_llm: boolean }
+export interface ResumeScore {
+  score: number; jobs_compared: number;
+  items: { key: string; label: string; points: number; max_points: number; tip: string | null; examples: string[] }[];
+  demand: { skill: string; percent: number; have: boolean }[];
+}
+export interface PayRange { title: string; postings: number; median: number; low: number; high: number }
+export interface Salaries {
+  currency: string; days: number; postings: number; overall: PayRange | null; titles: PayRange[];
+}
+export interface CompanyRow {
+  id: string; name: string; open_jobs: number; best_score: number | null; median_pay: number | null;
+  followed: boolean; can_follow: boolean;
+}

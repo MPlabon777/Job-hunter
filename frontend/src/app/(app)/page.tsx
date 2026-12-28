@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import { Card, Empty, ErrorBox, Loading, PageHead, ScoreBadge, Stat, StatusBadge } from "@/components/ui";
 import { useAction, useApi } from "@/components/useApi";
 import { api } from "@/lib/api";
-import { FRESHNESS, humanize, timeAgo } from "@/lib/format";
-import type { AgentRun, AnswerProfile, Application, Fact, InboxQuestion, Job, Summary } from "@/lib/types";
+import { FRESHNESS, humanize, timeAgo, whenShort } from "@/lib/format";
+import type { AgentRun, AnswerProfile, Application, Fact, InboxQuestion, Interview, Job, Summary } from "@/lib/types";
 
 export default function Overview() {
   const summary = useApi<Summary>("/reports/summary?days=7");
@@ -15,6 +16,8 @@ export default function Overview() {
   const facts = useApi<Fact[]>("/profile/facts");
   const answers = useApi<AnswerProfile>("/profile/answer-profile");
   const questions = useApi<InboxQuestion[]>("/profile/questions");
+  const [now] = useState(() => new Date().toISOString());
+  const interviews = useApi<Interview[]>(`/interviews?start=${encodeURIComponent(now)}`);
   const search = useAction();
 
   const runSearch = async () => {
@@ -50,6 +53,17 @@ export default function Overview() {
         <div className="alert alert-info">
           Fill in your answer profile ({answers.data.answered} of {answers.data.total} saved) so applications don&apos;t stop to ask about work authorization, relocation, consents and the like. <Link href="/answers">Fill it in</Link>
         </div>
+      )}
+      {interviews.data && interviews.data.length > 0 && (
+        <Card title="Next interviews" actions={<Link href="/interviews" className="small">Calendar</Link>}>
+          <ul className="list">
+            {interviews.data.slice(0, 3).map((i) => (
+              <li key={i.id}><strong>{whenShort(i.starts_at)}</strong>
+                <span>{i.job_title}<span className="muted"> · {i.company}</span></span>
+                <Link className="right small" href={`/jobs/${i.job_id}/prep`}>Prepare</Link></li>
+            ))}
+          </ul>
+        </Card>
       )}
       <div className="stats">
         <Stat label="New jobs (7 days)" value={s?.jobs_discovered ?? "–"} href="/jobs" />

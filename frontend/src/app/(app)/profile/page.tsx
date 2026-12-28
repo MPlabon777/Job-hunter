@@ -6,8 +6,8 @@ import { useAuth } from "@/components/auth";
 import { Badge, Card, Empty, ErrorBox, Loading, Notice, PageHead } from "@/components/ui";
 import { useAction, useApi } from "@/components/useApi";
 import { api, download } from "@/lib/api";
-import { dateTime, factText, humanize, toList } from "@/lib/format";
-import type { Fact, ParseSummary, Profile, Resume } from "@/lib/types";
+import { dateTime, factText, humanize, scoreTone, toList } from "@/lib/format";
+import type { Fact, ParseSummary, Profile, Resume, ResumeScore } from "@/lib/types";
 
 const KIND_LABELS: Record<string, string> = {
   job: "Jobs", bullet: "Experience bullets", skill: "Skills", project: "Projects", education: "Education",
@@ -24,12 +24,54 @@ export default function ProfilePage() {
   return (
     <>
       <PageHead title="Profile & resume" sub="Agents use only facts you have verified. Nothing else ever goes into a resume, letter or application." />
+      <ScoreSection />
       <ResumesSection />
       <FactsSection />
       <ProfileSection />
       <AnswersSection />
       <AccountSection />
     </>
+  );
+}
+
+/** Tell the other sections (facts, score) that the profile changed. */
+const changed = () => window.dispatchEvent(new Event("facts-changed"));
+
+function ScoreSection() {
+  const score = useApi<ResumeScore>("/profile/score");
+  const reload = score.reload;
+  useEffect(() => {
+    const h = () => void reload();
+    window.addEventListener("facts-changed", h);
+    return () => window.removeEventListener("facts-changed", h);
+  }, [reload]);
+  const s = score.data;
+  if (!s) return score.error ? <ErrorBox error={score.error} /> : null;
+  const todo = s.items.filter((i) => i.tip).sort((a, b) => (b.max_points - b.points) - (a.max_points - a.points));
+  const missing = s.demand.filter((d) => !d.have);
+  return (
+    <Card title="Resume score" actions={<Link className="btn btn-s" href="/profile/build">Add a job or skills</Link>}>
+      <div className="row gap-m">
+        <span className={`score score-big score-${scoreTone(s.score)}`}>{s.score}</span>
+        <p className="grow">{todo.length ? "Out of 100. These changes would raise it most:" : "Out of 100. Nothing left to fix."}</p>
+      </div>
+      <ul className="score-items">
+        {todo.slice(0, 5).map((i) => (
+          <li key={i.key}>
+            <div className="row between"><strong>{i.label}</strong><span className="muted small">{i.points} of {i.max_points}</span></div>
+            <div className="small">{i.tip}</div>
+            {i.examples.length > 0 && <ul className="small muted">{i.examples.map((e) => <li key={e}>{e}</li>)}</ul>}
+          </li>
+        ))}
+      </ul>
+      {s.demand.length > 0 && (
+        <div>
+          <strong className="small">Most asked for in your {s.jobs_compared} matching jobs</strong>
+          <div className="tags">{s.demand.map((d) => <span key={d.skill} className={d.have ? "tag tag-have" : "tag"}>{d.have ? "✓ " : ""}{d.skill} {d.percent}%</span>)}</div>
+          {missing.length > 0 && <p className="small muted">A tick means your profile shows it. Add a missing one only if you have really used it.</p>}
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -69,7 +111,7 @@ function ResumesSection() {
         <Notice>Found {summary.facts_created} facts ({Object.entries(summary.facts_by_kind).map(([k, v]) => `${v} ${k}`).join(", ")}).
           {summary.unparsed_lines > 0 && ` ${summary.unparsed_lines} lines could not be classified.`} Review them below.</Notice>
       )}
-      {!resumes.data?.length ? <Empty title="No resume uploaded" /> : (
+      {!resumes.data?.length ? <Empty title="No resume uploaded">Upload one, or <Link href="/profile/build">build one from scratch</Link>. LinkedIn also works: open your LinkedIn profile, choose More, then Save to PDF, and upload that file.</Empty> : (
         <table className="table">
           <tbody>
             {resumes.data.map((r) => (
@@ -122,7 +164,7 @@ function FactsSection() {
 
   const patch = async (f: Fact, body: Record<string, unknown>) => {
     const r = await action.run(() => api<Fact>(`/profile/facts/${f.id}`, { method: "PATCH", body }));
-    if (r) facts.setData((facts.data ?? []).map((x) => (x.id === r.id ? r : x)));
+    if (r) { facts.setData((facts.data ?? []).map((x) => (x.id === r.id ? r : x))); changed(); }
   };
   const saveEdit = async (f: Fact) => {
     const payload = { ...f.payload };
@@ -137,7 +179,7 @@ function FactsSection() {
     if (!items.length) return;
     await action.run(() => api("/profile/facts", { body: { kind: "skill", payload: { category: "Added by me", items } } }));
     setNewSkill("");
-    await facts.reload();
+    changed();
   };
 
   return (
@@ -149,7 +191,7 @@ function FactsSection() {
         <option value="rejected">Rejected ({counts.rejected})</option>
       </select>
       {counts.extracted > 0 && <button className="btn btn-s btn-primary" disabled={action.busy}
-        onClick={() => void action.run(async () => { await api("/profile/facts/verify-all", { method: "POST" }); await facts.reload(); })}>
+        onClick={() => void action.run(async () => { await api("/profile/facts/verify-all", { method: "POST" }); changed(); })}>
         Verify all {counts.extracted} remaining</button>}
     </>}>
       <p className="small muted">Check each fact against your real history. Correct anything wrong; corrections count as verified. Reject anything that is not true.</p>
@@ -208,7 +250,7 @@ function ProfileSection() {
     for (const [key] of PROFILE_FIELDS) body[key] = (form[key] as string) || null;
     body.summary = form.summary || null;
     const r = await action.run(() => api<Profile>("/profile", { method: "PATCH", body }));
-    if (r) { profile.setData(r); setSaved(true); setTimeout(() => setSaved(false), 2500); }
+    if (r) { profile.setData(r); changed(); setSaved(true); setTimeout(() => setSaved(false), 2500); }
   };
 
   return (

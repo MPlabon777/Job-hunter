@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
@@ -78,6 +78,28 @@ class FactCreate(BaseModel):
     parent_id: uuid.UUID | None = None
 
 
+Month = Annotated[str, Field(pattern=r"^(19|20)\d{2}-(0[1-9]|1[0-2])$")]
+Line = Annotated[str, Field(min_length=1, max_length=600)]
+
+
+class JobEntryIn(BaseModel):
+    """One job the user types in: the job and its lines are saved together."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str = Field(min_length=1, max_length=200)
+    company: str = Field(min_length=1, max_length=200)
+    start: Month
+    end: Month | None = None  # None: this is the current job
+    bullets: list[Line] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def _order(self) -> "JobEntryIn":
+        if self.end and self.end < self.start:
+            raise ValueError("The end month is before the start month")
+        return self
+
+
 class VerifiedAnswerIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -101,6 +123,9 @@ class VerifiedAnswerOut(BaseModel):
 
 
 WEIGHT_KEYS = {"skills", "experience", "responsibilities", "education", "location", "industry"}
+
+
+Tone = Literal["informal", "neutral", "formal"]
 
 
 class PreferencesOut(BaseModel):
@@ -128,6 +153,7 @@ class PreferencesOut(BaseModel):
     automation_paused: bool
     score_weights: dict[str, float]
     notification_settings: dict[str, Any]
+    cover_letter_tone: str
 
 
 DEFAULT_EMAIL_TYPES = ["approval_needed", "applied", "submission_uncertain", "digest"]
@@ -146,6 +172,8 @@ class NotificationSettings(BaseModel):
     email_types: list[str] = Field(default_factory=lambda: list(DEFAULT_EMAIL_TYPES),
                                    max_length=30)
     digest: Literal["off", "daily", "weekly"] = "daily"
+    # The day before each booked interview; sent by every channel that is switched on.
+    interview_reminders: bool = True
     # Push goes out only while a topic URL is saved (PUT /notifications/push).
     push_types: list[str] = Field(default_factory=lambda: list(DEFAULT_PUSH_TYPES),
                                   max_length=30)
@@ -174,6 +202,7 @@ class PreferencesUpdate(BaseModel):
     excluded_title_words: list[str] | None = Field(default=None, max_length=50)
     score_weights: dict[str, float] | None = None
     notification_settings: NotificationSettings | None = None
+    cover_letter_tone: Tone | None = None
 
     @field_validator("score_weights")
     @classmethod
