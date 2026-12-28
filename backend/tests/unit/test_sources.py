@@ -201,3 +201,37 @@ def test_title_expansion_and_matching() -> None:
     assert title_matches("SDET - AI Evaluation", titles)
     assert not title_matches("Account Executive", titles)
     assert not title_matches("Staff Software Engineer, Payments", titles)
+
+
+async def test_workable_normalizes_and_flags_invalid_boards() -> None:
+    from app.sources.workable import WorkableAdapter
+
+    board = {"name": "ExampleCo", "jobs": [
+        {"title": "Senior QA Automation Engineer", "shortcode": "AB12CD34EF",
+         "employment_type": "Full-time", "telecommuting": "True",
+         "published_on": "2026-12-26", "created_at": "2026-12-20",
+         "country": "United States", "city": "Austin", "state": "Texas",
+         "locations": [{"country": "United States", "countryCode": "US", "city": "Austin",
+                        "region": "Texas", "hidden": False},
+                       {"country": "Canada", "city": "Toronto", "region": "Ontario",
+                        "hidden": True}],
+         "description": "<p>Build <b>Playwright</b> suites</p>"},
+        {"title": "Office Manager", "shortcode": "", "published_on": "2026-12-26"},
+        {"title": "QA Tester", "shortcode": "99887766AA", "employment_type": "Contract",
+         "telecommuting": "False", "published_on": "bad", "country": "United States",
+         "city": "McLean", "state": "Virginia", "locations": []},
+    ]}
+    http = _http({"https://apply.workable.com/api/v1/widget/accounts/exampleco":
+                  httpx.Response(200, json=board)})
+    result = await WorkableAdapter(http).search(SearchQuery(companies=[
+        CompanyRef(name="ExampleCo", board_token="exampleco"),
+        CompanyRef(name="Gone", board_token="gone-co")]))
+    assert result.invalid_boards == ["gone-co"] and result.complete_boards == ["exampleco"]
+    qa, tester = result.jobs
+    assert qa.source_job_id == "AB12CD34EF" and qa.location == "Austin, Texas, United States"
+    assert qa.remote_type == "remote" and qa.employment_type == "full_time"
+    assert qa.posted_at == datetime(2026, 12, 26, tzinfo=UTC)
+    assert str(qa.canonical_url) == "https://apply.workable.com/exampleco/j/AB12CD34EF/"
+    assert str(qa.apply_url).endswith("/AB12CD34EF/apply/") and "Playwright" in (qa.description_text or "")
+    assert tester.location == "McLean, Virginia, United States" and tester.posted_at is None
+    assert tester.employment_type == "contract"

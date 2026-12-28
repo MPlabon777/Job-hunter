@@ -22,3 +22,12 @@ def test_job_refs_from_board_urls() -> None:
     assert ats_job_ref("https://jobs.smartrecruiters.com/BoschGroup") is None
     assert ats_job_ref("https://jobs.ashbyhq.com/acme/0b6c4f1e-2c1a-4d6f-9f7e-1a2b3c4d5e6f"
                        "/application") == ("ashby", "0b6c4f1e-2c1a-4d6f-9f7e-1a2b3c4d5e6f")
+
+
+def test_workable_job_refs() -> None:
+    from app.services.extension import ats_job_ref
+
+    assert ats_job_ref("https://apply.workable.com/aretum/j/28FBA4E8D6/apply/") == (
+        "workable", "28FBA4E8D6")
+    assert ats_job_ref("https://apply.workable.com/j/28fba4e8d6") == ("workable", "28FBA4E8D6")
+    assert ats_job_ref("https://apply.workable.com/aretum/") is None
